@@ -290,6 +290,41 @@ function P.Apply(which)
     return which
 end
 
+-- ---------------------------------------------------------------------------
+-- Set bonuses. The lists above were built slot by slot with no set value in
+-- them, so a set's worth is added here, on the same scale (spell-power-
+-- equivalents under the preset in force).
+
+-- ASSUMPTION: how much of the time the Soulforge 4-piece proc (up to 65 spell
+-- power for 10 s) is up. Nobody has measured it in Forever. 20% is a guess; at
+-- that figure the proc counts as 13 spell power. Change it here once the proc
+-- tracker (Procs.lua, "soulforge") has a measured uptime.
+P.SET_PROC_UPTIME = 0.20
+
+--- What one bonus line of a set is worth under the preset in force.
+function P.BonusValue(b)
+    local w = P.info[P.Current()].weights
+    return (b.sp or 0) * (w.sp or 1) + (b.mp5 or 0) * (w.mp5 or 0)
+        + (b.procSp or 0) * P.SET_PROC_UPTIME * (w.sp or 1)
+end
+
+--- What wearing n pieces of a set is worth in all.
+function P.SetValue(set, n)
+    local v = 0
+    for _, b in ipairs(set.bonuses or {}) do
+        if n >= b.n then v = v + P.BonusValue(b) end
+    end
+    return v
+end
+
+--- What a flat stat bundle is worth: { sp =, int =, str =, agi =, stats = (all stats) }.
+function P.StatValue(t)
+    local w = P.info[P.Current()].weights
+    local all = t.stats or 0
+    return (t.sp or 0) * (w.sp or 1) + ((t.int or 0) + all) * (w.int or 0)
+        + ((t.str or 0) + all) * (w.str or 0) + ((t.agi or 0) + all) * (w.agi or 0)
+end
+
 --- One line of an option's stats, for lists.
 function P.StatLine(o)
     local s = o and (o.stats or P.stats[o.name])

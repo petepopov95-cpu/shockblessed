@@ -5,6 +5,11 @@
 -- during a fight. A spell shows up in its place when it can be pressed and is
 -- gone while it cannot, so whatever you see is worth pressing. Places follow
 -- the order of your action bars, and each icon carries your key for it.
+--   * a spell that is ready but cannot reach its target is dimmed, not hidden
+--   * the small bottom row (Lay on Hands, Divine Shield, Blessing of
+--     Protection) lights only when your own health is low
+--   * the two stuns are left out during a boss fight
+--   * while Revelation is up Holy Shock glows and Divine Favor says "hold"
 --
 -- What this client lets an addon know in a fight:
 --   * whether a cooldown runs (isActive, isOnGCD, isEnabled) and whether a
@@ -18,12 +23,13 @@ local _, ns = ...
 local M = {}
 ns.Dashboard = M
 
-local TILE, SMALL, GAP, PER_ROW = 48, 38, 8, 4
+local TILE, SMALL, GAP, PER_ROW = 48, 30, 8, 4
+local QUIET = 0.65                  -- how solid the small utility row is, in a fight too
 local SEALS = {
     "Seal of Righteousness", "Seal of Command", "Seal of the Crusader",
     "Seal of Wisdom", "Seal of Light", "Seal of Justice", "Seal of Fury",
 }
--- Combat spells only (Kaladin, 22 Dec). This order is used for spells that are
+-- Combat spells only (the author, 22 Dec). This order is used for spells that are
 -- on no action bar; a spell you do not know is left out.
 local SPELLS = {
     "Judgement", "Holy Shock", "Holy Strike", "Hammer of Justice", "Hammer of Wrath",
@@ -34,6 +40,18 @@ local EMERGENCY = { "Lay on Hands", "Divine Shield", "Blessing of Protection" }
 M.SPELLS, M.EMERGENCY = SPELLS, EMERGENCY      -- the settings page lists them
 -- these do nothing to any other kind of enemy
 local HOLY_ONLY = { ["Exorcism"] = true, ["Holy Wrath"] = true }
+-- cast at one unit: their range to it can be asked
+local RANGED = {
+    ["Judgement"] = true, ["Holy Shock"] = true, ["Holy Strike"] = true, ["Hammer of Justice"] = true,
+    ["Hammer of Wrath"] = true, ["Exorcism"] = true, ["Repentance"] = true,
+}
+local FRIEND_TOO = { ["Holy Shock"] = true }          -- also a heal: no enemy is no reason to dim it
+local RANGE_OF = { ["Consecration"] = "Holy Strike" } -- no range of its own; worth it at melee range
+local DIM = 0.35                                      -- ready, but it cannot reach
+-- bosses ignore stuns
+local STUNS = { ["Hammer of Justice"] = true, ["Repentance"] = true }
+-- the bottom row shows at or below this share of your own health
+local HEALTH_AT = { ["Lay on Hands"] = 0.20, ["Divine Shield"] = 0.35, ["Blessing of Protection"] = 0.35 }
 -- first action slot and key binding name of each bar, in reading order
 local BARS = {
     { 1, "ACTIONBUTTON" }, { 61, "MULTIACTIONBAR1BUTTON" }, { 49, "MULTIACTIONBAR2BUTTON" },
@@ -46,8 +64,33 @@ local bar, sealTile, tiles = nil, nil, {}
 local made = {}                     -- spell name -> tile, reused when the spellbook changes
 
 local fighting = false
+local encounter = false             -- between ENCOUNTER_START and ENCOUNTER_END
+local rangeIDs = {}                 -- spell name -> id, for RANGE_OF
+local healthFrames = {}             -- health line -> the frame that holds its tiles
+local healthFails, healthVia = 0, "not used yet"
+local HEALTH_GIVE_UP = 10           -- refusals before the bottom row goes back to "always shown"
 
 local function DB() return ns.db.dashboard end
+
+-- The unit a bar press goes to: with hover casting on, the enemy under the
+-- cursor; else your target.
+local hoverAt, hoverOn = -10, false
+function ns.CastUnit()
+    local now = GetTime()
+    if now - hoverAt > 1 then                   -- the setting is read once a second at most
+        hoverAt = now
+        local ok, on = pcall(function()
+            if ns.Hover and ns.Hover.IsOn then return ns.Hover.IsOn() end
+            return C_CVar.GetCVar("enableMouseoverCast") == "1"
+        end)
+        hoverOn = ok and on == true
+    end
+    if hoverOn then
+        local ok, can = pcall(UnitCanAttack, "player", "mouseover")
+        if ok and ns.Plain(can) == true then return "mouseover" end
+    end
+    return "target"
+end
 
 local function KnownSpell(name)
     local info = C_Spell.GetSpellInfo(name)
@@ -87,7 +130,7 @@ local function NewTile(parent, size)
     frame:SetPoint("TOPLEFT", -size * 0.09, size * 0.09)
     frame:SetPoint("BOTTOMRIGHT", size * 0.09, -size * 0.09)
     t.key = top:CreateFontString(nil, "OVERLAY")
-    t.key:SetFont(STANDARD_TEXT_FONT, math.floor(size * 0.36), "THICKOUTLINE")
+    t.key:SetFont(STANDARD_TEXT_FONT, math.max(13, math.floor(size * 0.36)), "THICKOUTLINE")
     t.key:SetPoint("TOPRIGHT", 1, 1)
     t.key:SetTextColor(1, 0.93, 0.72)
     -- one flash of light when the spell comes back
@@ -250,9 +293,10 @@ end
 -- What can be pressed now
 -------------------------------------------------------------------------------
 -- Is the target Undead or a Demon? true, false, or nil when the game will not say.
-local function HolyTarget()
-    if ns.Plain(UnitExists("target")) == false then return false end
-    local kind = ns.Plain(UnitCreatureType("target"))
+local function HolyTarget(unit)
+    unit = unit or "target"
+    if ns.Plain(UnitExists(unit)) == false then return false end
+    local kind = ns.Plain(UnitCreatureType(unit))
     if kind then
         for _, id in ipairs({ 3, 6 }) do
             local info = C_CreatureInfo.GetCreatureTypeInfo(id)
@@ -261,12 +305,10 @@ local function HolyTarget()
         return false
     end
     -- In dungeons the type is withheld. Exorcism gives no range answer for any
-    -- other creature; believed only while the nameplates have never seen it wrong.
-    local S = ns.cdb.exoRange
-    local info = S and (S.otheryes or 0) == 0 and (S.holyno or 0) == 0
-        and ((S.otherno or 0) >= 3 or (S.withheldyes or 0) >= 1) and KnownSpell("Exorcism")
+    -- other creature; believed on the nameplates' evidence, by the same rule.
+    local info = ns.RangeTrusted and ns.RangeTrusted(ns.cdb.exoRange) and KnownSpell("Exorcism")
     if not info then return nil end
-    local ok, inRange = pcall(C_Spell.IsSpellInRange, info.spellID, "target")
+    local ok, inRange = pcall(C_Spell.IsSpellInRange, info.spellID, unit)
     if not ok or ns.IsSecret(inRange) then return nil end
     return inRange ~= nil
 end
@@ -293,23 +335,119 @@ local function OnCooldown(t, live)
     return t.cooling
 end
 
-local function Ready(t, live, holy)
+local function Ready(t, live, holy, boss)
     if OnCooldown(t, live) then return false end
     if HOLY_ONLY[t.name] and holy == false then return false end
+    if boss and STUNS[t.name] then return false end
     local ok, usable = pcall(C_Spell.IsSpellUsable, t.spellID)
     return not ok or ns.IsSecret(usable) or usable and true or false
 end
 
+-- Is `unit` an enemy that can be hit? true, false, or nil when the game will not say.
+local function Enemy(unit)
+    local okE, exists = pcall(UnitExists, unit)
+    if okE and ns.Plain(exists) == false then return false end
+    local okD, dead = pcall(UnitIsDeadOrGhost, unit)
+    if okD and ns.Plain(dead) == true then return false end
+    local ok, can = pcall(UnitCanAttack, "player", unit)
+    if not ok then return nil end
+    can = ns.Plain(can)
+    if can == nil then return nil end
+    return can and true or false
+end
+
+-- Is the unit's level plainly "boss" (-1)? Withheld means no.
+local function BossUnit(unit)
+    local ok, level = pcall(UnitLevel, unit)
+    return ok and ns.Plain(level) == -1
+end
+
+-- false when the spell plainly cannot reach `unit` (out of range, or nothing
+-- to hit); true otherwise, also when the game will not say.
+local function Reach(t, unit, enemy)
+    local own = RANGED[t.name]
+    local id = own and t.spellID or rangeIDs[RANGE_OF[t.name] or ""]
+    if not id then return true end
+    if enemy == false then
+        if not own then return true end                 -- Consecration: enemies may be near with none targeted
+        if not FRIEND_TOO[t.name] then return false end
+        if ns.Plain(UnitExists(unit)) ~= true then return true end      -- Holy Shock on yourself
+    end
+    local inRange = C_Spell.IsSpellInRange(id, unit)
+    if ns.IsSecret(inRange) then return true end
+    return inRange ~= false
+end
+
+-- The bottom row sits on frames whose alpha follows your own health: plain
+-- arithmetic when health is readable, else the engine evaluates a step curve
+-- on the hidden percentage and the answer goes straight into SetAlpha (the
+-- Hammer of Wrath technique of the nameplates). A tile's own alpha still
+-- says "off cooldown"; the two multiply on screen. If the engine will not
+-- do it, the frames stay solid: the row then works as it always did.
+local function PaintHealth()
+    if not next(healthFrames) then return end
+    local on = DB().emergencyByHealth ~= false and DB().locked and healthFails < HEALTH_GIVE_UP
+    local h, m
+    if on then
+        h, m = ns.Plain(UnitHealth("player")), ns.Plain(UnitHealthMax("player"))
+        if not (h and m and m > 0) then h = nil end
+    end
+    for line, f in pairs(healthFrames) do
+        local done = false
+        if not on then
+            healthVia = healthFails >= HEALTH_GIVE_UP and "always shown (the game would not evaluate your health)" or "off"
+        elseif h then
+            f:SetAlpha((h > 0 and h / m <= line) and 1 or 0)
+            done, healthVia = true, "your health, read directly"
+        else
+            local curve, checked
+            if ns.StepCurve then curve, checked = ns.StepCurve(line) end
+            if curve and checked ~= false then
+                local ok, v = pcall(UnitHealthPercent, "player", false, curve)
+                if ok and v ~= nil and pcall(f.SetAlpha, f, v) then
+                    done, healthVia = true, "your health, by the engine's curve"
+                end
+            end
+            if not done then
+                healthFails = healthFails + 1
+                if healthFails == HEALTH_GIVE_UP then
+                    ns:Diag("dash.health", "the engine would not evaluate your health; the bottom row is always shown")
+                end
+            end
+        end
+        if not done then f:SetAlpha(1) end
+    end
+end
+
 local function PaintAll(live)
-    if not bar then return end
+    if not bar or not DB().enabled then return end
     local arranging = not DB().locked          -- move mode shows every place
     if not fighting and not arranging then return end
-    local holy = HolyTarget()
+    local unit = ns.CastUnit()
+    local holy = HolyTarget(unit)
+    local dim = DB().rangeDim ~= false and not arranging
+    local enemy
+    if dim then enemy = Enemy(unit) end
+    local boss = encounter or BossUnit(unit)
+    PaintHealth()
     for _, t in ipairs(tiles) do
-        local ready = Ready(t, live, holy) or arranging
+        local ready = Ready(t, live, holy, boss) or arranging
+        local near = true
+        if ready and dim then
+            local ok, reach = pcall(Reach, t, unit, enemy)
+            near = not ok or reach ~= false
+        end
+        local alpha = ready and (t.size == SMALL and QUIET or 1) * (near and 1 or DIM) or 0
+        if alpha ~= t.alpha then
+            t:SetAlpha(alpha)
+            t.alpha = alpha
+        end
+        if near ~= t.near then
+            if near then t.key:SetTextColor(1, 0.93, 0.72) else t.key:SetTextColor(1, 0.3, 0.25) end
+            t.near = near
+        end
         if ready ~= t.ready then
-            t:SetAlpha(ready and 1 or 0)
-            if ready and t.ready == false and not arranging then t.flash:Stop(); t.flash:Play() end
+            if ready and near and t.ready == false and not arranging then t.flash:Stop(); t.flash:Play() end
             t.ready = ready
         end
     end
@@ -326,7 +464,18 @@ end
 local function MakeTile(name, info, size)
     local t = made[name]
     if not t then
-        t = NewTile(bar, size)
+        local parent = bar
+        local line = HEALTH_AT[name]
+        if line then
+            parent = healthFrames[line]
+            if not parent then
+                parent = CreateFrame("Frame", nil, bar)
+                parent:SetAllPoints(bar)
+                parent:EnableMouse(false)
+                healthFrames[line] = parent
+            end
+        end
+        t = NewTile(parent, size)
         t.name = name
         -- never drawn; it only tells us when the cooldown is over
         t.cd = CreateFrame("Cooldown", nil, bar, "CooldownFrameTemplate")
@@ -377,18 +526,48 @@ local function BuildSpellTiles()
     Add(main, SPELLS, TILE)
     Add(last, EMERGENCY, SMALL)
 
+    for _, name in pairs(RANGE_OF) do
+        local info = KnownSpell(name)
+        rangeIDs[name] = info and info.spellID or nil
+    end
+
     local shock = made["Holy Shock"]
     local favor = KnownSpell("Divine Favor")
+    local function Glow(b)
+        local glow = b:CreateTexture(nil, "OVERLAY")
+        glow:SetPoint("TOPLEFT", -12, 12)
+        glow:SetPoint("BOTTOMRIGHT", 12, -12)
+        glow:SetTexture(MEDIA .. "sb_ui_button_proc")
+        glow:SetBlendMode("ADD")
+    end
     if shock and favor and not shock.favor then
         shock.favor = true
         -- a glow on Holy Shock while Divine Favor is up: it will crit
-        AuraOverlay(shock, "favor", { [favor.spellID] = true }, function(b)
-            local glow = b:CreateTexture(nil, "OVERLAY")
-            glow:SetPoint("TOPLEFT", -12, 12)
-            glow:SetPoint("BOTTOMRIGHT", 12, -12)
-            glow:SetTexture(MEDIA .. "sb_ui_button_proc")
-            glow:SetBlendMode("ADD")
+        AuraOverlay(shock, "favor", { [favor.spellID] = true }, Glow)
+    end
+    -- Revelation makes the next spell crit by itself. Holy Shock glows for it
+    -- too, and Divine Favor gets a dark "hold" cover: spending both on one
+    -- cast wastes one of them.
+    local rev = ns.SpellData and ns.SpellData.revelationBuff
+    if rev and shock and not shock.rev then
+        shock.rev = true
+        local ok, err = pcall(AuraOverlay, shock, "revelation", { [rev] = true }, Glow)
+        if not ok then ns:Diag("dash.revelation", "glow: " .. tostring(err)) end
+    end
+    local favorTile = made["Divine Favor"]
+    if rev and favorTile and not favorTile.hold then
+        favorTile.hold = true
+        local ok, err = pcall(AuraOverlay, favorTile, "hold", { [rev] = true }, function(b)
+            local cover = b:CreateTexture(nil, "ARTWORK")
+            cover:SetAllPoints()
+            cover:SetColorTexture(0, 0, 0, 0.72)
+            local text = b:CreateFontString(nil, "OVERLAY")
+            text:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+            text:SetPoint("CENTER", 0, -2)
+            text:SetText("hold")
+            text:SetTextColor(0.55, 0.9, 1)
         end)
+        if not ok then ns:Diag("dash.revelation", "hold: " .. tostring(err)) end
     end
 
     -- rows of `perRow`, each centred
@@ -493,7 +672,7 @@ local function Build()
         t = t + dt
         if t < 0.2 then return end
         t = 0
-        if fighting then PaintAll() end
+        if fighting and DB().enabled then PaintAll() end
     end)
     fighting = InCombatLockdown() and true or false
     M.Refresh()
@@ -511,7 +690,10 @@ M.onInit = function() end
 
 M.events = {
     PLAYER_LOGIN = function() Build() end,
-    PLAYER_ENTERING_WORLD = Rebuild,
+    PLAYER_ENTERING_WORLD = function()
+        encounter = false                       -- a boss fight does not outlast a loading screen
+        Rebuild()
+    end,
     SPELLS_CHANGED = Rebuild,
     ACTIONBAR_SLOT_CHANGED = Rebuild,
     UPDATE_BINDINGS = Rebuild,
@@ -521,6 +703,12 @@ M.events = {
     SPELL_UPDATE_COOLDOWN = function() PaintAll(true) end,
     SPELL_UPDATE_USABLE = function() PaintAll() end,
     PLAYER_TARGET_CHANGED = function() PaintAll() end,
+    UPDATE_MOUSEOVER_UNIT = function() if fighting then PaintAll() end end,
+    UNIT_HEALTH = function(_, unit)
+        if unit == "player" and fighting and bar and DB().enabled then PaintHealth() end
+    end,
+    ENCOUNTER_START = function() encounter = true; PaintAll() end,
+    ENCOUNTER_END = function() encounter = false; PaintAll() end,
     UNIT_AURA = function(_, unit) if unit == "player" then PaintSeal() end end,
 }
 
@@ -559,6 +747,9 @@ M.dump = function()
             tostring(fighting), #tiles, sealTile and sealTile.container and "engine" or "none"),
         "order: " .. table.concat(names, ", "),
         "ready: " .. table.concat(ready, ", "),
+        ("presses go to: %s; range dim %s; boss fight %s"):format(ns.CastUnit(),
+            DB().rangeDim ~= false and "on" or "off", tostring(encounter)),
+        ("bottom row by health: %s (%s)"):format(DB().emergencyByHealth ~= false and "on" or "off", healthVia),
     }
 end
 

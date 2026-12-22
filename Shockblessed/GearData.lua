@@ -47,7 +47,7 @@ local SOURCES = {
 --   melee hit 8% (Holy Shock's melee-table parts, Judgement, Seal procs)
 --   spell hit 17%, Divine Precision 2/2 counts +8% spell hit for Holy (CC), so
 --   gear needs ~9% to cover both. Wowhead's generic note says precision talents
---   give "up to 3%"; ConquestCapped's 8% figure matches Kaladin's in-game tooltip.
+--   give "up to 3%"; ConquestCapped's 8% figure matches the author's in-game tooltip.
 --   Expertise soft cap 6.5% (WH).
 -- Stat priority (SS, WH, CC): spell damage > hit to cap > fast 2H > crit > Int > Str.
 local CAPS = { meleeHit = 8, spellHit = 17, divinePrecisionSpellHit = 8, expertiseSoft = 6.5 }
@@ -90,7 +90,7 @@ local gear = {
     { slot = "Shoulders",
       options = {
         { name = "Soulforge Spaulders", id = 226969, grade = "S", dps = 0, by = {"SS","CC","WH","WP","FS"},
-          src = "Tier 0.5 quest, Anthion's Parting Words", note = "Level with Mantle of the Timbermaw in sims and adds to the Soulforge set bonus" },
+          src = "Tier 0.5 quest, Anthion's Parting Words", note = "Counts toward the Soulforge set bonuses" },
         { name = "Mantle of the Timbermaw", id = 19050, grade = "S", by = {"SS","BB","ZK"},
           src = "Tailoring 290 craft", req = "Tailoring pattern; check whether BoE", check = true },
         { name = "Shroud of the Nathrezim", id = 18720, grade = "B", dps = -4.49, by = {"SS"}, src = "Dire Maul" },
@@ -117,7 +117,7 @@ local gear = {
     { slot = "Chest",
       options = {
         { name = "Dawn Armor", id = 252483, grade = "S", by = {"SS","MS","ZK"},
-          src = "Leatherworking 300 craft", note = "Sim pre-raid BiS; Kaladin can craft it once LW is 300" },
+          src = "Leatherworking 300 craft", note = "SixtySim's pre-raid pick; your own craft once Leatherworking is 300" },
         { name = "Soulforge Breastplate", id = 226973, grade = "A", dps = -3.36, by = {"SS","CC","WH","WP","FS","WV","BB","BL"},
           src = "Tier 0.5 quest, Saving the Best for Last", note = "Pick this instead while chasing the 6-piece +23 SP bonus" },
         { name = "Robes of Dark Summons", id = 280057, grade = "B", dps = -4.92, by = {"SS","ZK"}, src = "Blackmaw Hold, Impaan the Imprisoner" },
@@ -218,7 +218,8 @@ local gear = {
 
     { slot = "Trinkets",
       options = {
-        { name = "Blackhand's Breadth", id = 13965, grade = "S", by = {"SS","WH","WP","ZK","BB"}, src = "Upper Blackrock Spire, General Drakkisath's Demise" },
+        { name = "Blackhand's Breadth", id = 13965, grade = "S", by = {"SS","WH","WP","ZK","BB"}, src = "Upper Blackrock Spire, General Drakkisath's Demise (quest)",
+          oneOf = "One reward of General Drakkisath's Demise: you pick this or Eye of the Beast, not both" },
         { name = "Weakness Analyzer", id = 272438, grade = "S", dps = 0, by = {"SS","WH","FS","WV","ZK"}, src = "Pix Xizzix, 125 Reals", req = "lvl60",
           note = "Only one Undermine trinket may be equipped" },
         { name = "Heart of Wyrmthalak", id = 22321, grade = "A", by = {"WH","WP","CC","FS"}, src = "Lower Blackrock Spire, Overlord Wyrmthalak" },
@@ -226,8 +227,11 @@ local gear = {
         { name = "Smolderweb's Eye", id = 13213, grade = "A", by = {"CC","FS"}, src = "Lower Blackrock Spire, Mother Smolderweb",
           note = "1% hit; ConquestCapped's pre-raid hit trinket" },
         { name = "Sanctified Orb", id = 20512, grade = "B", dps = -2.87, by = {"SS","MS"}, src = "Sunken Temple paladin quest" },
-        { name = "Eye of the Beast", id = 13968, grade = "B", by = {"CC"}, src = "Upper Blackrock Spire, The Beast",
-          note = "Raid-boss pull swap: +7% spell hit for 20 s" },
+        -- not a drop from The Beast: a choice from the same quest as Blackhand's Breadth
+        -- (Forever Guide DungeonData quest 5102: 13966, 13968 or 13965), so only one can be had
+        { name = "Eye of the Beast", id = 13968, grade = "B", by = {"CC"}, src = "Upper Blackrock Spire, General Drakkisath's Demise (quest)",
+          note = "Raid-boss pull swap: +7% spell hit for 20 s",
+          oneOf = "One reward of General Drakkisath's Demise: you pick this or Blackhand's Breadth, not both" },
         { name = "Darkmoon Card: Maelstrom", id = 19289, grade = "B", by = {"CC"}, src = "Darkmoon Faire deck" },
         { name = "Jewel of the Guard Captain", id = 270225, grade = "C", dps = -2.82, by = {"SS"}, src = "Forever quest" },
         { name = "Draconic Infused Emblem", id = 22268, grade = "B", by = {}, src = "Upper Blackrock Spire, General Drakkisath (about 24%)",
@@ -290,7 +294,7 @@ local gear = {
         { name = "Libram of Law", id = 272435, grade = "S", by = {"SS","MS","CC","FS","ZK"}, src = "Pix Xizzix, 50 Reals", req = "lvl60", note = "+4% Judgement" },
         { name = "Libram of Infusion", id = 279248, grade = "A", dps = -2.16, by = {"SS","WH","WV","ZK","CC"}, src = "Enchanting 300 craft (BoE per CC: Auction House)" },
         { name = "Libram of Fervor", id = 23203, grade = "A", by = {"WH","WP","WV"}, src = "World drop", note = "WH ranks it BiS; SS has it -4.79 behind Law" },
-        { name = "Libram of Hope", id = 22401, grade = "B", dps = -4.79, by = {"SS","CC"}, src = "Dire Maul, Isalien" },
+        { name = "Libram of Hope", id = 22401, grade = "B", dps = -4.79, by = {"SS","CC"}, src = "Dire Maul East, Isalien" },
         { name = "Libram of Truth", id = 22400, grade = "B", dps = -4.79, by = {"SS"}, src = "Blackrock Depths, Magmus" },
         { name = "Libram of Divinity", id = 23201, grade = "B", dps = -4.79, by = {"SS"}, src = "Scholomance" },
       },
@@ -374,11 +378,59 @@ local raid = {
         { name = "Libram of the Wild Sky", id = 278278, grade = "C", by = {"CC"}, src = "Hyjal Summit, Sylvestris Dusksong", note = "Beast fights only" } } },
 }
 
--- Soulforge (Tier 0.5, Shockadin pieces): 2p resist, 3p mana regen, 4p spell
--- damage proc, 5p silence proc, 6p +23 SP (CC). WH and CC treat the 6-piece as
--- worth more than the sum of the sims' per-slot picks for a player who has it.
-local soulforge = { 226976, 226969, 226973, 226970, 226975, 226971, 226972, 226974 }
+-- Soulforge (Tier 0.5). Set bonuses read on 2026-12-22 from the item tooltips
+-- (https://nether.wowhead.com/forever/tooltip/item/226973, same text on 226976
+-- and 226997): 2 = +8 all resistances; 3 = 8 mana per 5 s; 4 = a chance on melee
+-- swings and spell casts for up to 65 spell power for 10 s; 5 = 7% to silence a
+-- caster who hits you (once a minute); 6 = up to 23 spell power. WH and CC treat
+-- the 6-piece as worth more than the sum of the sims' per-slot picks.
+-- The head has two pieces in the set (Greathelm 226976, Helm 226997).
+local soulforge = { 226976, 226997, 226969, 226973, 226970, 226975, 226971, 226972, 226974 }
+local sets = {
+    { key = "soulforge", name = "Soulforge", slots = 8, ids = soulforge,
+      -- sp / mp5 are always on; procSp is a proc whose uptime nobody has measured
+      -- (GearPresets.SET_PROC_UPTIME is the assumption used to value it)
+      bonuses = {
+        { n = 2, text = "+8 all resistances" },
+        { n = 3, text = "8 mana per 5 s", mp5 = 8 },
+        { n = 4, text = "proc: up to 65 spell power for 10 s", procSp = 65 },
+        { n = 5, text = "7% to silence a caster who hits you" },
+        { n = 6, text = "+23 spell power", sp = 23 },
+      } },
+}
 
+-- Enchants this build wants, per slot of the gear sheet. Which slots Forever can
+-- enchant: its Enchanting book has chest, bracer, glove, boots, cloak, two-hand,
+-- weapon, shield, off-hand and amulet sections and nothing for rings, belts,
+-- shoulders or helms (Forever Guide 1.40.1 ProfessionData, client build 1.60.1,
+-- read 2026-12-22; the amulet enchants also on blizzardwatch.com, 2026-09-21).
+-- Head and legs take an Arcanum (a Dire Maul libram hand-in), chest, hands,
+-- legs and feet take an armor kit. mats = { item id, count, ... } from the
+-- same recipe list, priced live when an auction price is known; kit = an item
+-- that can be bought or crafted as it is; self = Kaladin's Leatherworking makes it.
+-- gain = spell-power-equivalents for sorting (holy counts in full: Holy Shock,
+-- Judgement and Consecration are Holy; stats via the preset weights when used).
+local enchants = {
+    { slot = "MainHand", name = "Enchant 2H Weapon - Spellblasting", what = "+65 spell power", sp = 65, twoHand = true,
+      mats = { 20725, 3, 16204, 24, 12938, 1, 8831, 6 } },
+    { slot = "Hands", name = "Enchant Gloves - Holy Power", what = "+20 Holy spell power", sp = 20,
+      mats = { 20725, 2, 14344, 5, 13180, 5, 12735, 2 } },
+    { slot = "Wrists", name = "Enchant Bracer - Greater Spellpower", what = "+16 spell power", sp = 16,
+      mats = { 16203, 3, 16204, 9, 12808, 12, 8831, 2 } },
+    { slot = "Head", name = "Arcanum of Focus", what = "+8 spell power", sp = 8, kit = 18330,
+      how = "Libram of Focus hand-in in Dire Maul" },
+    { slot = "Legs", name = "Arcanum of Focus", what = "+8 spell power", sp = 8, kit = 18330,
+      how = "Libram of Focus hand-in in Dire Maul; a Mystic Rugged Armor Kit (+6) is the cheap one" },
+    { slot = "Neck", name = "Enchant Necklace - Spell Power", what = "+6 spell power", sp = 6,
+      mats = { 11175, 5, 11178, 3, 11176, 8, 249409, 4, 249430, 4 } },
+    { slot = "Feet", name = "Mystic Rugged Armor Kit", what = "+6 spell power, +40 armor", sp = 6, kit = 252487, self = "Leatherworking", level = 235,
+      mats = { 15564, 1, 11176, 2, 13444, 2, 249429, 1, 248824, 1 } },
+    { slot = "Chest", name = "Enchant Chest - Greater Stats", what = "+4 all stats", stats = 4,
+      mats = { 14344, 4, 16204, 15, 16203, 10 },
+      alt = "a Mystic Rugged Armor Kit (+6 spell power) is close and you can make it" },
+    { slot = "Back", name = "Enchant Cloak - Agility", what = "+5 Agility", agi = 5,
+      mats = { 16203, 3, 16204, 9, 7078, 1 } },
+}
 
 -- Cost on the auction house, WoW: Forever EU Normal Alliance, scanned 17 Dec 2026
 -- ~00:40 UTC (wowauctions.net; Stalwart Helm US history from bootybaybroker.com:
@@ -393,7 +445,7 @@ local costs = {
     [250599] = 390,  -- Stalwart Helm
     [19050]  = 280,  -- Mantle of the Timbermaw
     [279248] = 240,  -- Libram of Infusion
-    [252483] = 178,  -- Dawn Armor (Kaladin can craft at LW 300)
+    [252483] = 178,  -- Dawn Armor (the author can craft at LW 300)
     [23203]  = 174,  -- Libram of Fervor
     [13001]  = 60,   -- Maiden's Circle
     [252486] = 44,   -- Ironfeather Leggings (level with the BiS legs in SixtySim)
@@ -401,7 +453,7 @@ local costs = {
 }
 
 -- Budget path: the best option per slot that drops in a dungeon or raid, comes
--- from a quest, a Reals vendor or Kaladin's own Leatherworking, or costs under
+-- from a quest, a Reals vendor or the author's own Leatherworking, or costs under
 -- ~100g. dps is SixtySim's loss against the slot's BiS where it was simmed.
 local budget = {
     Head      = { name = "Blue Dragonscale Helm", id = 252604, dps = -16.5, how = "own LW 300 craft; or Soulforge Greathelm (quest, -20.2)" },
@@ -479,6 +531,7 @@ for _, g in ipairs(gear) do
 end
 
 ns.GearData = { SOURCES = SOURCES, CAPS = CAPS, gear = gear, raid = raid, soulforge = soulforge,
+                sets = sets, enchants = enchants,
                 costs = costs, budget = budget, weapons = weapons }
 
 -- The guide and the character tab read their gear lists from GuideData.

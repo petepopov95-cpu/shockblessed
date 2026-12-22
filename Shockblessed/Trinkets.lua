@@ -225,9 +225,11 @@ local function Effect(it)
         end
     end
     local info = it.info or (it.id and M.GradeOf(it.id, it.name))
-    text = text or (info and info.note) or "Passive (equip bonus)"
+    text = text or (info and info.note)
+    -- Only real text is kept. "Passive" may just mean the description has not
+    -- loaded yet, so that answer is worked out again next time.
     if it.id and text then effectCache[it.id] = text end
-    return text
+    return text or "Passive (equip bonus)"
 end
 
 -- seconds left on the item's cooldown in the bags (0 = ready)
@@ -533,7 +535,11 @@ local function NewButton(slot, index)
     b:HookScript("OnEnter", function(self)
         -- with the hover list, the list itself says what is worn: no
         -- tooltip on top of it (Shift shows the item tooltip)
-        if DB().flyout == "hover" and not IsShiftKeyDown() then
+        -- In a fight the list never opens by hover: nothing can be swapped
+        -- there and the panel would cover the world. Right-click still opens
+        -- it, to queue a swap.
+        local hover = DB().flyout == "hover" and not InCombatLockdown()
+        if hover and not IsShiftKeyDown() then
             OpenFlyout(slot)
             return
         end
@@ -542,9 +548,9 @@ local function NewButton(slot, index)
         else GameTooltip:SetText(slot == 13 and "Top trinket slot (empty)" or "Bottom trinket slot (empty)") end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left click: use.  Right-click: pin the list open.", 0.42, 0.86, 0.80, true)
-        if DB().flyout == "hover" then GameTooltip:AddLine("Hover to choose another trinket.", 0.42, 0.86, 0.80, true) end
+        if hover then GameTooltip:AddLine("Hover to choose another trinket.", 0.42, 0.86, 0.80, true) end
         GameTooltip:Show()
-        if DB().flyout == "hover" then OpenFlyout(slot) end
+        if hover then OpenFlyout(slot) end
     end)
     b:HookScript("OnLeave", function()
         GameTooltip:Hide()
@@ -589,7 +595,11 @@ local function Build()
     holder.drag:EnableMouse(true)
     holder.drag:RegisterForDrag("LeftButton")
     holder.drag:SetScript("OnDragStart", function() if not InCombatLockdown() then holder:StartMoving() end end)
-    holder.drag:SetScript("OnDragStop", function() holder:StopMovingOrSizing(); SavePoint() end)
+    holder.drag:SetScript("OnDragStop", function()
+        -- the bar holds secure buttons: a drag that a fight interrupted is
+        -- finished when the fight ends
+        ns:AfterCombat("trinket-dragstop", function() holder:StopMovingOrSizing(); SavePoint() end)
+    end)
     holder.drag:Hide()
 
     -- flyouts close by themselves: a list that is not pinned goes away
@@ -628,10 +638,11 @@ end
 
 local function ApplyShown()
     if not ns.db then return end
-    local on = DB().enabled
-    if on then Build() end
-    if not holder then return end
+    -- Building makes secure buttons, so that too waits for the end of a fight
+    -- (a /reload in combat, or switching the bar on for the first time there).
     ns:AfterCombat("trinket-bar", function()
+        if DB().enabled then Build() end
+        if not holder then return end
         holder:SetShown(DB().enabled)
         holder:SetScale(DB().scale or 1)
         holder.drag:SetShown(not DB().locked)

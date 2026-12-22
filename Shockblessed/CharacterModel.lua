@@ -139,7 +139,10 @@ end
 local function ApplyMixin(frame, mixinName)
     local mixin = _G.Mixin
     if type(mixin) ~= "function" then return false end
-    local ok = pcall(mixin, frame, mixinName)
+    -- Mixin copies from a table, so the name has to be looked up first
+    local source = _G[mixinName]
+    if type(source) ~= "table" then return false end
+    local ok = pcall(mixin, frame, source)
     return (ok and true) or false
 end
 

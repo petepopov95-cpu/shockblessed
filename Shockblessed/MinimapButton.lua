@@ -6,8 +6,9 @@
 -- dragging around the rim, minimap shapes, button collectors and the addon
 -- compartment.
 --
---   Left click          the Shockblessed window, on Overview
---   Shift + left click  the window on the tab you used last
+--   Left click          the Shockblessed window, on Overview (or on the page
+--                       you were on last, with that setting on)
+--   Shift + left click  the window on the page you used last
 --   Right click         settings
 --
 -- Saved in ShockblessedDB.ui.minimap: shown, and icon (the library's own
@@ -73,8 +74,10 @@ local function OnTooltipShow(tt)
         tt:AddLine(("Buffs %d/%d active%s"):format(have, want, C.stale and " (before combat)" or ""), r, g, 0.3)
     end
     tt:AddLine(" ")
-    tt:AddDoubleLine("Left-click", "Overview", 0.2, 1, 0.2, 1, 1, 1)
-    tt:AddDoubleLine("Shift-click", "Last tab", 0.2, 1, 0.2, 1, 1, 1)
+    -- say what a click really does: "Open on the page I was on last" changes it
+    local last = UI.Get("openLast") == true
+    tt:AddDoubleLine("Left-click", last and "The page you were on last" or "Overview", 0.2, 1, 0.2, 1, 1, 1)
+    if not last then tt:AddDoubleLine("Shift-click", "The page you were on last", 0.2, 1, 0.2, 1, 1, 1) end
     tt:AddDoubleLine("Right-click", "Settings", 0.2, 1, 0.2, 1, 1, 1)
 end
 
@@ -132,7 +135,7 @@ M.slash = {
         end,
     },
     menu = {
-        desc = "open the Shockblessed window on the Character tab",
+        desc = "open or close the Shockblessed window",
         run = function() M:OpenCharacter(true) end,
     },
 }

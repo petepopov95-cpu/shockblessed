@@ -31,7 +31,7 @@ local WHITE = { 0.925, 0.890, 0.812 }   -- body text (parchment)
 local GREEN = { 0.36, 0.77, 0.43 }
 local BLUE  = { 0.42, 0.86, 0.80 }
 local AMBER = { 0.91, 0.64, 0.23 }
-local DIM   = { 0.46, 0.44, 0.39 }
+local DIM   = { 0.60, 0.57, 0.50 }
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 
 local function NewFont(name, size, spacing)
@@ -169,7 +169,7 @@ local function ShowTooltip(owner, item, refs, extra)
     end
     if #items == 0 and not reals and not extra then return end
 
-    GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+    ns.Theme.TipAt(owner, "side")       -- outside the window, beside the row
     if #items == 1 and not reals then
         GameTooltip:SetItemByID(items[1])
     else
@@ -361,19 +361,120 @@ function M:RepaintProgress()
     for _, row in pairs(self.rows) do row.fn() end
 end
 
--- Bag and equipment changes repaint the rows in place, once per burst.
+-- Bag and equipment events arrive in bursts, and most of them change nothing
+-- a page shows (a looted grey, a used bandage). A page is only drawn again
+-- when its signature changed: what you wear, how many you carry of every item
+-- the data files name, and your gold in whole pieces.
+local sigIds, sigIdsAt
+local function CollectIds(t, out, depth, seen)
+    if type(t) ~= "table" or depth > 7 or seen[t] then return end
+    seen[t] = true
+    for k, v in pairs(t) do
+        if k == "id" and type(v) == "number" then
+            out[v] = true
+        elseif k == "ids" and type(v) == "table" then
+            for _, id in ipairs(v) do if type(id) == "number" then out[id] = true end end
+        elseif type(v) == "table" then
+            CollectIds(v, out, depth + 1, seen)
+        end
+    end
+end
+
+local function ListedIds()
+    local now = GetTime()
+    if sigIds and now - (sigIdsAt or 0) < 60 then return sigIds end       -- presets learn ids after login
+    local set, seen = {}, {}
+    local GD = ns.GearData or {}
+    CollectIds(GD.gear, set, 1, seen)
+    CollectIds(GD.raid, set, 1, seen)
+    CollectIds(GD.soulforge, set, 1, seen)
+    CollectIds(ns.GuideData and ns.GuideData.consumables, set, 1, seen)
+    local goal = ns.GoldData and ns.GoldData.Goal and select(2, pcall(ns.GoldData.Goal))
+    if type(goal) == "table" and type(goal.id) == "number" then set[goal.id] = true end
+    local list = {}
+    for id in pairs(set) do list[#list + 1] = id end
+    table.sort(list)
+    sigIds, sigIdsAt = list, now
+    return list
+end
+
+function M:Signature()
+    local ok, sig = pcall(function()
+        local parts = { self.tab or "" }
+        for slot = 1, 19 do
+            local id = ns.Plain(GetInventoryItemID("player", slot))
+            parts[#parts + 1] = tostring(id or 0)
+        end
+        for _, id in ipairs(ListedIds()) do
+            local n = ItemCount(id)
+            if n > 0 then parts[#parts + 1] = id .. "x" .. n end
+        end
+        if self.tab == "trinkets" and ns.Trinkets and ns.Trinkets.BagTrinkets then
+            for _, t in ipairs(ns.Trinkets.BagTrinkets()) do parts[#parts + 1] = "t" .. tostring(t.id) end
+        end
+        if self.tab == "gold" or self.tab == "overview" then
+            parts[#parts + 1] = "g" .. math.floor((ns.Plain(GetMoney()) or 0) / 10000)
+        end
+        return table.concat(parts, ",")
+    end)
+    if not ok then
+        ns:Diag("guide.signature", tostring(sig))
+        return nil            -- unknown: the caller draws the page again
+    end
+    return sig
+end
+
+-- Is the player in the middle of something a new page would break? An open
+-- list would close, a line being typed would lose the keyboard, a tooltip
+-- being read would vanish.
+local function InWindow(frame)
+    local f = M.frame
+    for _ = 1, 40 do
+        if not frame or type(frame) ~= "table" or not frame.GetParent then return false end
+        if frame == f then return true end
+        frame = frame:GetParent()
+    end
+    return false
+end
+
+local function Busy()
+    if ns.Theme.MenuOpen() then return "menu" end
+    local ok, focus = pcall(function() return GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() end)
+    if ok and focus and InWindow(focus) then return "typing" end
+    local ok2, tip = pcall(function() return GameTooltip:IsShown() and GameTooltip:GetOwner() end)
+    if ok2 and tip and InWindow(tip) then return "tooltip" end
+    return nil
+end
+
+local DRAWN = { overview = true, trinkets = true, gold = true, gear = true, character = true }
+
+--- Bag and equipment changes, once per burst. Never builds a page in a
+--- fight: the change is remembered and drawn when the fight is over.
 function M:RefreshItemStates()
     if self.refreshQueued then return end
     self.refreshQueued = true
     C_Timer.After(0.3, function()
         self.refreshQueued = false
-        if not self:IsShown() then return end
-        -- the drawn pages read bags and gear when built: build them again
-        if self.tab == "overview" or self.tab == "trinkets" or self.tab == "gold" or self.tab == "gear" then
-            self:Rebuild()
-        else
+        if not self:IsShown() then self.itemsDirty = nil return end
+        if not DRAWN[self.tab] then self:RepaintProgress() return end
+        if InCombatLockdown() then
+            self.itemsDirty = true        -- PLAYER_REGEN_ENABLED comes back here
             self:RepaintProgress()
+            return
         end
+        if Busy() then
+            self.itemsDirty = true
+            C_Timer.After(0.5, function() if M.itemsDirty then M:RefreshItemStates() end end)
+            return
+        end
+        self.itemsDirty = nil
+        local sig = self:Signature()
+        if sig and sig == self.itemSig then
+            self.skipCount = (self.skipCount or 0) + 1
+            self:RepaintProgress()
+            return
+        end
+        self:Rebuild()
     end)
 end
 
@@ -448,7 +549,7 @@ end
 
 local function BuildConsumables(page, DATA)
     Title(page, "Consumables", "One flask stacks with one elixir per stat group, one Well Fed, chili and a " ..
-        "weapon oil. The ring by your minimap uses them. This page says what to carry and why.")
+        "weapon oil. The consumables ring uses them. This page says what to carry and why.")
     Live(page, "cons.missing", function()
         local missing = {}
         for _, c in ipairs(DATA.consumables or {}) do
@@ -604,12 +705,18 @@ local HERO = {
     planner     = { "activities", "Activities", "Pick a goal and follow its steps: guides, gear pieces, gold." },
     sheet       = { "gear", "Gear", "Every slot against the best piece for the preset you play." },
     trinkets    = { "trinkets", "Trinkets", "What to wear, what to chase, what to swap in for a fight." },
-    consumables = { "consumables", "Consumables", "Two presets whose buffs all stack. Click a line to change it." },
-    gold        = { "gold", "Gold", "The goal, the pace, and the farms that pay for it." },
+    consumables = { "consumables", "Consumables", "Two presets, one item per line. Click a line to choose its item." },
+    gold        = { "gold", "Gold", "Your goal, your pace, and the farms that pay for it." },
     settings    = { "alt", "Settings", "Pick a tab. Everything you change is applied at once." },
     help        = { "alt", "Help", "Commands and what each part does." },
-    looks       = { "looks", "Transmog", "The gold-and-steel knight: try pieces on and see where they drop." },
+    looks       = { "looks", "Transmog", "Whole outfits and single pieces, tried on your own character." },
+    history     = { "alt", "History", "Your fights, gold, gear and crafts over time." },
 }
+
+-- A page is never drawn narrower than PAGE_MIN (the stats column gives way
+-- first, see PlaceDash) and never wider than PAGE_MAX: on a big window the
+-- page stays a readable width in the middle instead of stretching.
+local PAGE_MIN, PAGE_MAX = 560, 900
 
 local function Hosted(key)
     return function(page)
@@ -623,10 +730,12 @@ local function Hosted(key)
         host:SetAutoAdjustHeight(false)
         host:SetLayout("Fill")
         page:AddChild(host)
-        local width = math.max(560, (M.body and M.body.frame:GetWidth() or 820) - 24)
+        local room = (M.body and M.body.frame:GetWidth() or 820) - 24
+        local width = math.max(PAGE_MIN, math.min(PAGE_MAX, room))
         local frame = CreateFrame("Frame", nil, host.content)
-        frame:SetPoint("TOPLEFT")
+        frame:SetPoint("TOPLEFT", math.max(0, math.floor((room - width) / 2)), 0)
         frame:SetSize(width, 600)
+        M.pageWidth = width
         -- the painted banner of the section, then the page under it
         local top, target = 0, frame
         local h = HERO[key]
@@ -644,15 +753,17 @@ local function Hosted(key)
             target:SetPoint("TOPLEFT", 0, -top)
             target:SetSize(width, 600)
         end
+        M.pageTop = top
         local err
         local ok, height = xpcall(P, function(e) err = e; return e end, target, width)
         if not ok then
             ns:Diag("page." .. key, tostring(err))
-            local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontRedSmall")
+            -- the details are in the notebook (/sb debug), not in the player's face
+            local fs = Theme.Text(frame, "body", "OVERLAY", true)
             fs:SetPoint("BOTTOMLEFT", 4, 4)
             fs:SetPoint("RIGHT", -4, 0)
-            fs:SetJustifyH("LEFT")
-            fs:SetText("This page hit an error (saved for Claude): " .. tostring(err))
+            fs:SetTextColor(TC.bad[1], TC.bad[2], TC.bad[3])
+            fs:SetText("This page could not be drawn. Type /sb debug for details.")
             height = math.max(200, select(2, frame:GetSize()) or 200)
         end
         height = type(height) == "number" and height or 200
@@ -684,6 +795,7 @@ local SECTIONS = {
     { key = "trinkets",    label = "Trinkets",    icon = "INV_Jewelry_Talisman_10" },
     { key = "consumables", label = "Consumables", icon = "INV_Potion_76" },
     { key = "gold",        label = "Gold",        icon = "INV_Misc_Coin_02" },
+    { key = "history",     label = "History",     icon = "INV_Misc_Book_09" },
     { key = "looks",       label = "Transmog",    icon = "INV_Misc_Desecrated_PlateChest" },
 }
 local EXTRA = {
@@ -700,7 +812,11 @@ local BUILDERS = {
     trinkets    = Hosted("trinkets"),
     consumables = Hosted("consumables"),
     gold        = Hosted("gold"),
-    looks       = BuildLooks,
+    history     = Hosted("history"),      -- PagesHistory.lua; "did not load" until it ships
+    looks       = function(page, data)       -- Looks.lua loads later: look when the page opens
+        if ns.Pages and ns.Pages.looks then return Hosted("looks")(page, data) end
+        return BuildLooks(page)
+    end,
     settings    = Hosted("settings"),
     help        = Hosted("help"),
 }
@@ -717,13 +833,19 @@ end
 
 local function Footer(key)
     if key == "planner" then return "Steps tick themselves off from your quest log, bags, gear and zone. Click a step with a place to pin it on your map."
-    elseif key == "overview" then return "Live numbers from your character. Switches here turn whole parts of the addon on or off."
+    elseif key == "overview" then return "Live numbers from your character, and the next best thing to do."
     elseif key == "gear" then return "Gold = best in slot, green = near it, amber = worth replacing. Click a slot for its options; Plan sends one to Activities."
-    elseif key == "trinkets" then return "The trinket bar: hover a trinket to pick another; right-click pins the list. Swaps in combat wait for combat to end."
-    elseif key == "consumables" then return "Click a line to change its item, right-click to go back. The ring by your minimap uses the active preset."
-    elseif key == "gold" then return "Rates are what the cited farmers report on Forever; your realm's prices move them."
+    elseif key == "trinkets" then return "Point at a trinket for what it does and where it drops. Swaps in combat wait for combat to end."
+    elseif key == "consumables" then return "Click a line to choose its item. The consumables ring uses the active preset."
+    elseif key == "gold" then return "Each rate says if it is measured, reported or an estimate. Time a farm yourself with Start this farm."
+    elseif key == "history" then return "Kept for this character only. Nothing here leaves your computer."
     elseif key == "looks" then return "Try-on only: nothing is equipped or bought."
-    elseif key == "settings" then return "Most settings are shared by all your characters; places, hover casting, the mouse pointer and chat lines are kept per character."
+    elseif key == "settings" then
+        local S = ns.Settings
+        if S and S.PlacesOn and S.PlacesOn() then
+            return ("Per place is on: Nameplates, In a fight and Buttons now change only %s. The rest is the same everywhere."):format((S.PLACES[S.Place()] or "this place"):lower())
+        end
+        return "Most settings are shared by all your characters; places, hover casting, the mouse pointer and chat lines are kept per character."
     end
     return "/sb help lists every command."
 end
@@ -733,6 +855,7 @@ local function BuildPage(key)
     body:ReleaseChildren()
     M.rows = {}
     HideTooltip()
+    Theme.CloseMenu()
 
     local scroll = AceGUI:Create("ScrollFrame")
     scroll:SetLayout("List")
@@ -740,6 +863,10 @@ local function BuildPage(key)
     M.scrollStatus[key] = M.scrollStatus[key] or {}
     scroll:SetStatusTable(M.scrollStatus[key])
     body:AddChild(scroll)
+    M.scroll = scroll
+    -- the slim themed bar; put back when the page lets go of the widget
+    Theme.SkinScrollBar(scroll.scrollbar)
+    scroll:SetCallback("OnRelease", function(w) Theme.UnskinScrollBar(w.scrollbar) end)
 
     local DATA = ns.GuideData
     if type(DATA) ~= "table" then
@@ -773,7 +900,7 @@ function M:UpdateRail()
             self.status:SetTextColor(TC.text[1], TC.text[2], TC.text[3])
         else
             self.status:SetText(Footer(cur))
-            self.status:SetTextColor(TC.text3[1], TC.text3[2], TC.text3[3])
+            self.status:SetTextColor(TC.text2[1], TC.text2[2], TC.text2[3])
         end
     end
 end
@@ -816,15 +943,20 @@ function M:FitWindow(mode)
     if f.SetResizeBounds then f:SetResizeBounds(minW, minH, maxW, maxH) end
     local status = Saved("guideWindow")
     local w, h = f:GetWidth() or WIN_W, f:GetHeight() or WIN_H
+    local place          -- where to put it: nil = the middle of the screen
     if mode == "default" then
         w, h = WIN_W, WIN_H
-        status.maximized, status.backW, status.backH = nil, nil, nil
+        status.maximized, status.backW, status.backH, status.backPlace = nil, nil, nil, nil
     elseif mode == "max" then
         if status.maximized then
+            -- back to the size AND the place from before
             w, h = status.backW or WIN_W, status.backH or WIN_H
-            status.maximized, status.backW, status.backH = nil, nil, nil
+            place = status.backPlace
+            status.maximized, status.backW, status.backH, status.backPlace = nil, nil, nil, nil
         else
             status.backW, status.backH = math.min(w, maxW), math.min(h, maxH)
+            local point, _, _, x, y = f:GetPoint()
+            status.backPlace = point and { point, x or 0, y or 0 } or nil
             w, h = maxW, maxH
             status.maximized = true
         end
@@ -837,7 +969,11 @@ function M:FitWindow(mode)
     if not changed then return false end
     f:SetSize(cw, ch)
     f:ClearAllPoints()
-    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    if type(place) == "table" and type(place[1]) == "string" then
+        f:SetPoint(place[1], UIParent, place[1], tonumber(place[2]) or 0, tonumber(place[3]) or 0)
+    else
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    end
     SavePlace(f)
     ns:Diag("guide.fit", ("%s -> %dx%d on a %dx%d screen"):format(tostring(mode or "repair"), cw, ch, sw, sh))
     if self.maxButton then self.maxButton:SetSelected(status.maximized and true or false) end
@@ -938,7 +1074,7 @@ function M:EnsureFrame()
     if status.layout ~= 3 then status.width, status.height = nil, nil end   -- the old window's size does not fit (the stats column)
 
     local f = CreateFrame("Frame", "ShockblessedGuide", UIParent)
-    f:SetFrameStrata("HIGH")
+    Theme.Strata(f, "window")
     f:SetToplevel(true)
     f:SetScale(UI.Get("windowScale") or 1)
     f:SetSize(status.width or WIN_W, status.height or WIN_H)
@@ -954,10 +1090,14 @@ function M:EnsureFrame()
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() SavePlace(self) end)
-    f:SetScript("OnHide", HideTooltip)
+    -- the pop-out stats step aside while the window shows the same list, and
+    -- come back when it closes (StatDash.Sync)
+    local function SyncStats() if ns.StatDash and ns.StatDash.Sync then pcall(ns.StatDash.Sync) end end
+    f:SetScript("OnHide", function() HideTooltip() SyncStats() end)
     f:SetScript("OnShow", function()
         if M.frame and M:FitWindow() then M:Rebuild() end
         M:UpdateRail()
+        SyncStats()
     end)
     table.insert(UISpecialFrames, "ShockblessedGuide")      -- Escape closes it
     Theme.WindowFrame(f)
@@ -992,6 +1132,8 @@ function M:EnsureFrame()
     who:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 1, -4)
     f.who = who
 
+    -- Right to left: window controls, then Help, Settings and Stats (what the
+    -- window shows), then the two things that act on the game screen.
     local close = Theme.Button(header, "x", "ghost", 28, function() f:Hide() end, 28)
     close:SetPoint("RIGHT", -6, 0)
     Theme.Tip(close, "Close", "Escape closes the window too.")
@@ -1001,7 +1143,7 @@ function M:EnsureFrame()
         M:Rebuild()
     end)
     max:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    Theme.Tip(max, "Fill the screen", "Makes the window as large as the screen. Click again to go back to the size before.")
+    Theme.Tip(max, "Fill the screen", "Makes the window as large as the screen. Click again to go back to the size and place from before.")
     self.maxButton = max
     local restore = WindowButton(header, "default", function()
         M:FitWindow("default")
@@ -1026,34 +1168,51 @@ function M:EnsureFrame()
     settings:SetPoint("RIGHT", help, "LEFT", -6, 0)
     Theme.Tip(settings, "Settings", "Colours, sizes, what shows in a fight, and separate settings for the open world, dungeons and raids.")
     self.headerButtons = { help, settings }
-    local stats = Theme.Button(header, "Stats", "secondary", nil, function()
+    local stats = Theme.Button(header, "Stats", "secondary", nil, function(self)
+        if self.dimmed then return end          -- Settings and Help have no stats column
         UI.Set("dashHidden", not UI.Get("dashHidden") or nil)
         M:Rebuild()
     end, 28)
     stats:SetIcon("Interface\\Icons\\INV_Misc_Spyglass_03")
     stats:SetPoint("RIGHT", settings, "LEFT", -6, 0)
-    Theme.Tip(stats, "Live stats", "Shows or hides the column of your numbers against the tiers.")
+    Theme.Tip(stats, "Live stats", function()
+        if M.tab == "settings" or M.tab == "help" then return "Not shown on Settings and Help." end
+        if M.dashNarrow then return "Hidden: the window is too narrow. Make the window wider and the column comes back." end
+        return "Shows or hides the column of your numbers against the tiers."
+    end)
     self.statsButton = stats
-    -- module chips: quick on/off for the parts used in a fight
-    self.chips = {}
-    local prev = stats
-    for _, chip in ipairs({ { "trinkets.enabled", "Trinkets" }, { "plates.execute", "Hammer of Wrath" }, { "plates.enabled", "Plates" } }) do
-        local b = Theme.Button(header, chip[2], "secondary", nil, nil, 24)
-        b:SetScript("OnClick", function(self)
-            ns:SetOption(chip[1], not ns:GetOption(chip[1]))
-            self:SetSelected(ns:GetOption(chip[1]) and true or false)
-            M:Status(chip[2] .. (ns:GetOption(chip[1]) and " on" or " off"))
-        end)
-        b:SetPoint("RIGHT", prev, "LEFT", -(prev == stats and 18 or 6), 0)
-        b.path = chip[1]
-        Theme.Tip(b, chip[2], "Click to turn on or off.")
-        self.chips[#self.chips + 1] = b
-        prev = b
-    end
+    -- the parts used in a fight, switched on and off from one list
+    local SWITCHES = {
+        { "plates.enabled", "Nameplate overlays", "Colours, marks and the 20% line on enemy nameplates." },
+        { "plates.execute", "Hammer of Wrath light", "Lights a plate at 20% health or less.", needs = "plates.enabled" },
+        { "trinkets.enabled", "Trinket bar", "The two trinket buttons on screen." },
+    }
+    local quick
+    quick = Theme.Button(header, "Quick switches", "secondary", nil, function()
+        if Theme.MenuOpen() then Theme.CloseMenu() return end
+        Theme.Menu(f, quick, "Quick switches", function()
+            local list = {}
+            for _, sw in ipairs(SWITCHES) do
+                local off = sw.needs and not ns:GetOption(sw.needs)
+                list[#list + 1] = {
+                    text = sw[2], tick = ns:GetOption(sw[1]) and true or false, keep = true,
+                    sub = off and "Does nothing while Nameplate overlays is off." or sw[3],
+                    pick = function()
+                        ns:SetOption(sw[1], not ns:GetOption(sw[1]))
+                        M:Status(sw[2] .. (ns:GetOption(sw[1]) and " on" or " off"))
+                    end,
+                }
+            end
+            return list
+        end, 300)
+    end, 24)
+    quick:SetPoint("RIGHT", stats, "LEFT", -18, 0)
+    Theme.Tip(quick, "Quick switches", "Turn the nameplate overlays, the Hammer of Wrath light and the trinket bar on or off. All of them are also in Settings.")
+    self.quickButton = quick
     local mv = Theme.Button(header, "Move buttons", "secondary", nil, nil, 24)
-    mv:SetPoint("RIGHT", prev, "LEFT", -6, 0)
+    mv:SetPoint("RIGHT", quick, "LEFT", -6, 0)
     mv:SetScript("OnClick", function() if ns.Mover then ns.Mover.Toggle() end end)
-    Theme.Tip(mv, "Move buttons", "Unlocks every Shockblessed button on screen so you can drag it. Click Done to lock them all again.")
+    Theme.Tip(mv, "Move buttons", "Unlocks everything Shockblessed puts on screen so you can drag it. This window steps aside and comes back when you click Done.")
     self.moveButton = mv
 
     -- rail
@@ -1089,11 +1248,30 @@ function M:EnsureFrame()
     grip:SetPoint("BOTTOMRIGHT", -4, 4)
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-    grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
-    grip:SetScript("OnMouseUp", function()
+    -- While the corner is dragged the stats column gives way or comes back at
+    -- once (no new frames). The page itself is drawn again only when its
+    -- width has moved by 40 or more, at most every 0.15 s: a rebuild makes
+    -- new frames, and the game never frees those.
+    local function WhileSizing(self, elapsed)
+        self.acc = (self.acc or 0) + elapsed
+        if self.acc < 0.15 then return end
+        self.acc = 0
+        M:PlaceDash()
+        local room = (M.body and M.body.frame:GetWidth() or 820) - 24
+        local want = math.max(PAGE_MIN, math.min(PAGE_MAX, room))
+        if math.abs(want - (M.pageWidth or want)) >= 40 then M:Rebuild() end
+    end
+    grip:SetScript("OnMouseDown", function(self)
+        f:StartSizing("BOTTOMRIGHT")
+        self.acc = 0
+        self:SetScript("OnUpdate", WhileSizing)
+    end)
+    grip:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
+    grip:SetScript("OnMouseUp", function(self)
+        self:SetScript("OnUpdate", nil)
         f:StopMovingOrSizing()
         local st = Saved("guideWindow")
-        st.maximized, st.backW, st.backH = nil, nil, nil
+        st.maximized, st.backW, st.backH, st.backPlace = nil, nil, nil, nil
         if M.maxButton then M.maxButton:SetSelected(false) end
         SavePlace(f)
         M:FitWindow()
@@ -1125,13 +1303,20 @@ function M:EnsureFrame()
     return f
 end
 
--- the stats column shows on every section but Settings and Help, unless
--- you hid it (header button "Stats")
+-- The stats column shows on every section but Settings and Help, unless you
+-- hid it (header button "Stats"). On a narrow window it gives way, so the
+-- page is never cut off on the right: the page needs PAGE_MIN plus its
+-- scrollbar and margins.
 function M:PlaceDash()
-    local dash, body = self.dash, self.body
-    if not (dash and body) then return end
-    local show = self.tab ~= "settings" and self.tab ~= "help" and not UI.Get("dashHidden")
-    dash:SetShown(show)
+    local dash, body, f = self.dash, self.body, self.frame
+    if not (dash and body and f) then return end
+    local page = self.tab ~= "settings" and self.tab ~= "help"
+    local wanted = page and not UI.Get("dashHidden")
+    local need = PAD + RAIL_W + 14 + 8 + (ns.StatDash and ns.StatDash.WIDTH or 236) + PAD + PAGE_MIN + 24
+    local roomy = (f:GetWidth() or WIN_W) >= need
+    local show = wanted and roomy
+    self.dashNarrow = wanted and not roomy
+    if dash:IsShown() ~= show then dash:SetShown(show) end
     body.frame:ClearAllPoints()
     body.frame:SetPoint("TOPLEFT", self.rail, "TOPRIGHT", 14, -8)
     if show then
@@ -1139,16 +1324,44 @@ function M:PlaceDash()
     else
         body.frame:SetPoint("BOTTOMRIGHT", self.statusBar, "TOPRIGHT", -6, 6)
     end
-    if self.statsButton then self.statsButton:SetSelected(show) end
+    if self.statsButton then
+        self.statsButton:SetSelected(show)
+        self.statsButton:SetDimmed(not page)
+    end
 end
 
 function M:Rebuild()
     if not self.frame then return false end
     self:PlaceDash()
     BuildPage(self.tab)
+    self.itemSig = self:Signature()       -- what this drawing shows; see RefreshItemStates
+    self.itemsDirty = nil
     self:UpdateRail()
-    for _, b in ipairs(self.chips or {}) do b:SetSelected(ns:GetOption(b.path) and true or false) end
     return true
+end
+
+-- Glides the open page to a spot: y pixels below its banner (nil = the top).
+local glide = CreateFrame("Frame")
+glide:Hide()
+glide:SetScript("OnUpdate", function(self, elapsed)
+    local s = M.scroll
+    if s ~= self.scroll or not M:IsShown() then self:Hide() return end
+    self.t = math.min(1, self.t + elapsed / 0.25)
+    local room = (s.content:GetHeight() or 0) - (s.scrollframe:GetHeight() or 0)
+    if room > 0 then
+        local to = math.max(0, math.min(room, self.to))
+        s.status.offset = self.from + (to - self.from) * (1 - (1 - self.t) ^ 2)
+        s:FixScroll()
+    end
+    if self.t >= 1 then self:Hide() end
+end)
+
+function M:ScrollTo(y)
+    if not (self.scroll and self.scroll.status) then return end
+    glide.scroll, glide.t = self.scroll, 0
+    glide.from = self.scroll.status.offset or 0
+    glide.to = y and (y + (self.pageTop or 0) - 4) or 0
+    glide:Show()
 end
 
 --- Opens the window on a section, by key or label in any case.
@@ -1168,6 +1381,7 @@ function M:SelectTab(name)
     local f = self:EnsureFrame()
     f.who:SetText(("%s  ·  level %s Shockadin"):format(UnitName("player") or "", tostring(UnitLevel("player") or "?")))
     f:Show()
+    if f.Raise then f:Raise() end       -- over anything else on the same layer, also when opened by a command
     self.tab = key
     statusMsg = nil
     return self:Rebuild()
@@ -1286,7 +1500,8 @@ M.dump = function()
     for _ in pairs(M.rows) do rows = rows + 1 end
     return {
         "guide: " .. (M:IsShown() and "open" or "closed") .. " tab=" .. tostring(M.tab) ..
-            " live rows=" .. rows .. " builds=" .. tostring(M.buildCount or 0),
+            " live rows=" .. rows .. " builds=" .. tostring(M.buildCount or 0) ..
+            " skipped=" .. tostring(M.skipCount or 0) .. (M.itemsDirty and " (a change is waiting)" or ""),
     }
 end
 
@@ -1299,6 +1514,8 @@ M.events = {
     UI_SCALE_CHANGED = ScreenChanged,
     BAG_UPDATE_DELAYED = function() if M:IsShown() then M:RefreshItemStates() end end,
     PLAYER_EQUIPMENT_CHANGED = function() if M:IsShown() then M:RefreshItemStates() end end,
+    -- what changed during the fight is drawn now
+    PLAYER_REGEN_ENABLED = function() if M.itemsDirty and M:IsShown() then M:RefreshItemStates() end end,
     UNIT_SPELLCAST_SUCCEEDED = function(_, unit, _, spellID)
         -- spell ids are withheld in combat; profession casts never are
         if unit ~= "player" or ns.IsSecret(spellID) or not spellID then return end

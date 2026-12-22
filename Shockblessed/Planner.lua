@@ -60,7 +60,10 @@ local INSTANCES = {
     ["LBRS"] = "Lower Blackrock Spire",
     ["Blackrock Depths"] = { zone = "Burning Steppes", note = "Blackrock Mountain", key = 11000, keyName = "Shadowforge Key", guide = "Blackrock Depths Key", keyOptional = true },
     ["Dire Maul"] = { zone = "Feralas", note = "Dire Maul in central Feralas", key = 18249, keyName = "Crescent Key", guide = "Dire Maul Key", keyOptional = true },
-    ["Dire Maul North"] = "Dire Maul", ["Dire Maul East"] = "Dire Maul", ["Dire Maul West"] = "Dire Maul",
+    -- the three wings are three instances with their own bosses: one run is one wing
+    ["Dire Maul North"] = { zone = "Feralas", note = "Dire Maul, the north wing (Gordok ogres)", key = 18249, keyName = "Crescent Key", guide = "Dire Maul Key", keyOptional = true },
+    ["Dire Maul East"] = { zone = "Feralas", note = "Dire Maul, the east wing (Warpwood Quarter)" },
+    ["Dire Maul West"] = { zone = "Feralas", note = "Dire Maul, the west wing (Capital Gardens)", key = 18249, keyName = "Crescent Key", guide = "Dire Maul Key", keyOptional = true },
     ["Molten Core"] = { zone = "Burning Steppes", note = "Blackrock Depths, then the portal", guide = "Molten Core Attunement" },
     ["Onyxia's Lair"] = { zone = "Dustwallow Marsh", guide = "Onyxia Attunement (A)" },
     ["Blackwing Lair"] = { zone = "Burning Steppes", guide = "Blackwing Lair Attunement" },
@@ -196,15 +199,19 @@ local function Travel(lines, inst, instName)
     if inst.x then
         lines[#lines + 1] = ("    .goto %d/0,0,0--c:%s,%.1f,%.1f"):format(inst.map or 0, inst.zone, inst.x, inst.y)
     end
+    -- standing inside the place itself counts as having travelled there
+    lines[#lines + 1] = "    #arrive " .. Esc(instName)
     lines[#lines + 1] = ("    .zone %s >>Travel to |cFFfa9602%s|r (%s)%s"):format(inst.zone, instName, inst.zone,
         inst.note and (". " .. inst.note) or "")
 end
 
-local function KeyStep(lines, inst)
+-- The door key is a note on the step, not a step of its own: one key holder
+-- opens the door for the whole group, so a missing key must not block the plan.
+local function KeyNote(lines, inst)
     if not (inst and inst.key) or inst.keyOptional then return end
-    lines[#lines + 1] = "step"
-    lines[#lines + 1] = ("    .collect %d,1 >>You need the |cRXP_LOOT_%s|r. Open RestedXP's \"%s\" guide below the goals if you do not have it. Already on your key ring? Press Step done"):format(
-        inst.key, inst.keyName or "key", inst.guide or "key")
+    if X.Count(inst.key) > 0 then return end
+    lines[#lines + 1] = ("    +The door needs the |cRXP_LOOT_%s|r: yours or one group member's is enough. RestedXP's \"%s\" guide below the goals gets you your own"):format(
+        inst.keyName or "key", inst.guide or "key")
 end
 
 --- Steps to get one item. `info` = { name, src, slot, cost, transmog }.
@@ -256,22 +263,30 @@ function PL.ItemText(id, info)
     elseif c.kind == "ah" then
         Step((".collect %d,1 >>%s. Watch the |cRXP_BUY_auction house|r%s"):format(id, Esc(src), opt.cost and (": about " .. opt.cost .. "g") or ""))
     elseif c.kind == "inst" then
-        KeyStep(lines, c.inst)
         Travel(lines, c.inst, c.instName)
         local boss = c.boss and Esc(c.boss)
         local low = (boss or ""):lower()
+        local d = opt.drop
+        local kind = d and d.kind
         local how
-        if not boss then
+        if kind == "quest" then
+            how = ("A reward of the quest |cRXP_WARN_%s|r in |cFFfa9602%s|r: certain once you hold the quest, never without it"):format(Esc(d.questName), c.instName)
+        elseif kind == "summon" or low:find("valthalak") or low:find("kormok") or low:find("isalien") then
+            how = ("Kill |cRXP_ENEMY_%s|r in |cFFfa9602%s|r and loot it. A summoned boss: only someone holding the brazier from the Tier 0.5 chain (Soulforge Set Guide, Part 4) can call it"):format(boss or "the boss", c.instName)
+        elseif kind == "rare" then
+            how = ("Kill |cRXP_ENEMY_%s|r in |cFFfa9602%s|r and loot it. A rare spawn: not there on every run"):format(boss or "the boss", c.instName)
+        elseif kind == "event" then
+            how = ("|cFFfa9602%s|r: %s. Only %s"):format(c.instName, boss or "an event", Esc(d.cond or "on some runs"))
+        elseif not boss then
             how = ("It drops in |cFFfa9602%s|r"):format(c.instName)
         elseif low:find("demise") or low:find("chain") or low:find("quest") or low:find("tribute") then
             how = ("|cFFfa9602%s|r: %s. A quest or event reward, not a plain boss drop"):format(c.instName, boss)
         else
             how = ("Kill |cRXP_ENEMY_%s|r in |cFFfa9602%s|r and loot it"):format(boss, c.instName)
-            if low:find("valthalak") or low:find("kormok") then
-                how = how .. ". A summoned boss: you need the brazier from the Tier 0.5 chain (Soulforge Set Guide, Part 4)"
-            end
         end
         Step((".collect %d,1 >>%s%s"):format(id, how, ah))
+        KeyNote(lines, c.inst)
+        if opt.oneOf then lines[#lines + 1] = "    +|cRXP_WARN_" .. Esc(opt.oneOf) .. "|r" end
     elseif src ~= "" then
         Step((".collect %d,1 >>%s%s"):format(id, Esc(src), ah))
     else
@@ -310,8 +325,10 @@ function PL.GoldText(mod, goal)
     if goal and goal.id then
         lines[#lines + 1] = "step"
         lines[#lines + 1] = ("    .collect %d,1 >>Buy |cRXP_LOOT_%s|r on the |cRXP_BUY_auction house|r"):format(goal.id, Esc(goal.name))
-        lines[#lines + 1] = "step"
-        lines[#lines + 1] = ("    .equip 16,%d >>Equip it"):format(goal.id)
+        if goal.equip then
+            lines[#lines + 1] = "step"
+            lines[#lines + 1] = ("    .equip %d,%d >>Equip it"):format(goal.equip, goal.id)
+        end
     end
     return table.concat(lines, "\n")
 end
@@ -338,7 +355,7 @@ function PL.Materialize(goal)
         local mod
         for _, m in ipairs((GD and GD.modules) or {}) do if m.key == goal.mod then mod = m end end
         if not mod then return nil end
-        text = PL.GoldText(mod, GD.goal)
+        text = PL.GoldText(mod, GD.Goal())
     end
     if text then X.SetGenerated(key, text) end
     return key
@@ -361,8 +378,37 @@ end
 
 function PL.Remove(key)
     local db = DB()
-    for i = #db.goals, 1, -1 do if db.goals[i].key == key then table.remove(db.goals, i) end end
+    for i = #db.goals, 1, -1 do
+        local g = db.goals[i]
+        if g.key == key then
+            table.remove(db.goals, i)
+            -- a goal we wrote takes its hand ticks with it; a RestedXP guide
+            -- keeps them (it stays in the list below with its progress)
+            if g.kind ~= "rxp" then X.ResetTicks(key) end
+        end
+    end
     if db.active == key then db.active = db.goals[1] and db.goals[1].key or nil end
+    PL.lastCurrent = nil
+end
+
+--- Makes a saved goal the active one. Returns true when it is.
+function PL.Activate(key)
+    local db = DB()
+    for _, g in ipairs(db.goals) do
+        if g.key == key then
+            db.active = key
+            PL.lastCurrent = nil
+            PL.Materialize(g)
+            return true
+        end
+    end
+    -- not saved yet but a RestedXP guide we know: save and start it
+    local guide = type(key) == "string" and X.Get(key)
+    if guide and not guide.generated then
+        PL.Add({ kind = "rxp", key = key, title = guide.name })
+        return true
+    end
+    return false
 end
 
 function PL.Active()
@@ -375,10 +421,85 @@ function PL.Active()
 end
 
 local function GoalTitle(goal)
+    if goal.kind == "gold" and ns.GoldData then       -- the amount follows the goal you set
+        for _, m in ipairs(ns.GoldData.modules) do
+            if m.key == goal.mod then return ("%dg: %s"):format(ns.GoldData.Goal().gold, m.name) end
+        end
+    end
     if goal.title then return goal.title end
     local g = X.Get(PL.Materialize(goal) or "")
     return g and g.name or "?"
 end
+
+--- Saved goals you could pick up again, when none is active: the unfinished
+--- ones, most progressed first. { key, title, done, total }. Empty while a
+--- goal is active.
+function PL.Resumable()
+    local out = {}
+    local db = DB()
+    if PL.Active() then return out end
+    for _, goal in ipairs(db.goals) do
+        local ok, key = pcall(PL.Materialize, goal)
+        if ok and key then
+            local _, _, done, total = X.Evaluate(key)
+            if total and total > 0 and (done or 0) < total then
+                out[#out + 1] = { key = goal.key, title = GoalTitle(goal), done = done or 0, total = total }
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        local ra, rb = a.done / a.total, b.done / b.total
+        if ra ~= rb then return ra > rb end
+        if a.done ~= b.done then return a.done > b.done end
+        return a.title < b.title
+    end)
+    return out
+end
+
+-- Where a goal takes you next: a dungeon when we can tell, else the zone of
+-- its next step. Goals with the same answer can be done on one trip.
+local instNames
+local function Destination(goal, key)
+    if goal.kind == "item" or goal.kind == "transmog" then
+        local gi = GearIndex()[goal.id]
+        local c = PL.Classify(goal.id, goal.src or (gi and gi.opt.src) or "")
+        if c.kind == "inst" and c.instName then return c.instName end
+    end
+    local steps, cur = X.Evaluate(key or "")
+    if not (steps and cur) then return nil end
+    if not instNames then
+        instNames = {}
+        for name in pairs(INSTANCES) do
+            if #name >= 4 then instNames[#instNames + 1] = name end
+        end
+        table.sort(instNames, function(a, b) return #a > #b end)
+    end
+    local zone
+    local seen = 0
+    for i = cur, #steps do
+        local s = steps[i]
+        if s.state ~= "done" and s.state ~= "skipped" then
+            seen = seen + 1
+            if seen > 3 then break end
+            -- a dungeon named in the step's own words wins
+            for _, e in ipairs(s.elements) do
+                local t = e.text
+                if type(t) == "string" then
+                    for _, name in ipairs(instNames) do
+                        if t:find(name, 1, true) then
+                            local _, canon = Instance(name)
+                            return canon
+                        end
+                    end
+                end
+                if not zone and e.tag == "zone" then zone = e.zone end
+            end
+            if not zone and s.pins and s.pins[1] then zone = s.pins[1].zone end
+        end
+    end
+    return zone
+end
+PL.Destination = Destination
 
 -------------------------------------------------------------------------------
 -- Live: auto pin and a chat line when the step changes
@@ -401,7 +522,14 @@ function PL.Check()
     if PL.lastCurrent == marker then return end
     local first = PL.lastCurrent == nil
     PL.lastCurrent = marker
-    if first or not steps then return end
+    -- Each step is announced once a session. One that merely comes back (you
+    -- sold the item, left the zone, unticked it) gets no second chat line and
+    -- does not move the map pin again.
+    PL.said = PL.said or {}
+    local tag = key .. "#" .. (cur and tostring(steps and steps[cur] and steps[cur].id or cur) or "done")
+    local again = PL.said[tag]
+    PL.said[tag] = true
+    if first or not steps or again then return end
     local db = DB()
     if not cur then
         if db.chat then ns:Print(("%s: done."):format(GoalTitle(goal))) end
@@ -412,7 +540,8 @@ function PL.Check()
         local plain = StepLine(step):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
         ns:Print(("next (%d/%d): %s"):format(done + 1, total, plain))
     end
-    if db.autoPin and step.pins then X.Pin(step, true) end
+    -- the third argument: only over a pin we set ourselves, never over yours
+    if db.autoPin and step.pins then X.Pin(step, true, true) end
 end
 
 -------------------------------------------------------------------------------
@@ -579,9 +708,24 @@ local function GoalChips(parent, y, width)
     head:SetPoint("TOPLEFT", 2, y)
     head:SetText("Your goals (click to switch, right-click to remove):")
     local x, cy = 0, y - 18
+    -- goals that take you to the same place next stand together, with the
+    -- place named, so one trip can serve them all
+    local groups, order, single = {}, {}, {}
     for _, goal in ipairs(db.goals) do
         local key = PL.Materialize(goal)
-        local _, _, done, total = X.Evaluate(key or "")
+        local okD, dest = pcall(Destination, goal, key)
+        dest = okD and dest or nil
+        local e = { goal = goal, key = key }
+        if dest then
+            if not groups[dest] then groups[dest] = { name = dest } order[#order + 1] = groups[dest] end
+            table.insert(groups[dest], e)
+        else
+            single[#single + 1] = e
+        end
+    end
+    local function Chip(e)
+        local goal = e.goal
+        local _, _, done, total = X.Evaluate(e.key or "")
         local label = GoalTitle(goal) .. (total and total > 0 and ("  %d/%d"):format(done, total) or "")
         local b = T.Button(parent, label, "secondary", nil, nil, 24)
         b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -590,10 +734,30 @@ local function GoalChips(parent, y, width)
             Rebuild()
         end)
         b:SetSelected(db.active == goal.key)
-        if x + b:GetWidth() > width then x, cy = 0, cy - 30 end
+        if x > 0 and x + b:GetWidth() > width then x, cy = 0, cy - 30 end
         b:SetPoint("TOPLEFT", x, cy)
         x = x + b:GetWidth() + 6
     end
+    local any = false
+    for _, g in ipairs(order) do
+        if #g >= 2 then
+            if any then x, cy = 0, cy - 30 end
+            any = true
+            local lab = T.Text(parent, "meta")
+            lab:SetPoint("TOPLEFT", x, cy - 5)
+            lab:SetText(T.Hex("gold", g.name) .. T.Hex("text2", (": %d goals"):format(#g)))
+            x = x + math.floor((lab:GetStringWidth() or 80) + 10)
+            for _, e in ipairs(g) do Chip(e) end
+        else
+            single[#single + 1] = g[1]
+        end
+    end
+    if any and #single > 0 then x, cy = 0, cy - 30 end
+    -- the rest keep the order they were added in
+    local pos = {}
+    for i, goal in ipairs(db.goals) do pos[goal] = i end
+    table.sort(single, function(a, b) return (pos[a.goal] or 0) < (pos[b.goal] or 0) end)
+    for _, e in ipairs(single) do Chip(e) end
     return -(cy - 24 - y)
 end
 
@@ -606,7 +770,7 @@ end
 
 local function RXPSection(parent, y, width)
     local list = X.List()
-    local card = Section(parent, y, width, "RestedXP guides", X.HasRXP() and "RestedXP is installed too" or "imported")
+    local card = Section(parent, y, width, "RestedXP guides", X.HasRXP() and "RestedXP installed" or "imported")
     local groups, order = {}, {}
     for _, g in ipairs(list) do
         local sg = g.subgroup or g.group
@@ -681,6 +845,11 @@ function PL.Wanted()
     local function add(o, r, raid)
         if not o.id or seen[o.id] or o.grade == "X" then return end
         if X.Worn(o.id) or X.Count(o.id) > 0 then return end
+        -- a quest reward whose quest is handed in was not picked: it cannot be had now
+        local d = o.drop
+        if d and d.kind == "quest" and d.quests and X.QuestState(unpack(d.quests)) == "done" then return end
+        -- a piece that would cost more set bonus than it brings is not wanted
+        if S.HeldBack and S.HeldBack(r, o) then return end
         seen[o.id] = true
         out[#out + 1] = { opt = o, slot = r.def.label, raid = raid, c = PL.Classify(o.id, o.src) }
     end
@@ -704,8 +873,24 @@ local function GroupMeta(c)
     elseif c.kind == "craft" or c.kind == "ah" then
         local lw = X.SkillRank("Leatherworking")
         return lw and ("your Leatherworking: %d"):format(lw) or ""
-    elseif c.kind == "inst" and c.inst and c.inst.key and not c.inst.keyOptional then
-        return "needs the " .. (c.inst.keyName or "key")
+    elseif c.kind == "inst" then
+        -- what a run there is worth besides the pieces, and what it needs
+        local bits = {}
+        if c.inst and c.inst.key and not c.inst.keyOptional and X.Count(c.inst.key) == 0 then
+            bits[#bits + 1] = (c.inst.keyName or "key") .. ": one in the group is enough"
+        end
+        local ran = false
+        for name in pairs(PL.RunsToday()) do
+            if PL.SameInstance(c.instName, name) then ran = true end
+        end
+        local reals = PL.RealsFor and PL.RealsFor(c.instName)
+        if reals then bits[#bits + 1] = ran and "Reals earned today" or ("+" .. tostring(reals) .. " Reals today") end
+        -- the hourly count only once it is close to the limit of 5
+        local entries, capped = PL.EntryText(c.instName)
+        if entries and PL.EntriesHour(c.instName) >= PL.ENTRY_CAP - 2 then
+            bits[#bits + 1] = capped and T.Hex("bad", entries .. ": the hourly limit") or entries
+        end
+        return table.concat(bits, "  \194\183  ")
     elseif c.kind == "t05" then
         return "RestedXP's guide, Parts 1 to 4"
     end
@@ -713,7 +898,7 @@ local function GroupMeta(c)
 end
 
 local function SourcesSection(parent, y, width)
-    local card = Section(parent, y, width, "Gear upgrades, by where they come from", "S and A pieces you do not own")
+    local card = Section(parent, y, width, "Gear upgrades, by source", "S and A pieces you do not own")
     local cy = card.top
     local wanted = PL.Wanted()
     local groups, order = {}, {}
@@ -748,6 +933,7 @@ local function SourcesSection(parent, y, width)
             local o = w.opt
             local where = w.c.boss or (w.c.kind == "reals" and (w.c.reals .. " Reals")) or (w.c.kind == "rep" and (w.c.faction .. " Exalted")) or o.src or "?"
             if g.rank == 6 and w.c.instName then where = w.c.instName .. (w.c.boss and (", " .. w.c.boss) or "") end
+            where = where:gsub(";.*", ""):gsub("^%u%u: ", "")      -- the tooltip has the whole note
             local b = ItemButton(card, o.id, T.Hex(o.grade or "C", (o.grade or "") .. " ") .. o.name, w.slot .. "  ·  " .. where, function()
                 PL.Add({ kind = "item", id = o.id, title = o.name })
                 Rebuild()
@@ -772,7 +958,7 @@ end
 local function LooksSection(parent, y, width)
     local L = ns.LooksData
     local chosen = ns.cdb and ns.cdb.looks
-    local card = Section(parent, y, width, "Transmog", "pieces you picked on the Transmog page")
+    local card = Section(parent, y, width, "Transmog", "picked on the Transmog page")
     local cy = card.top
     local n, col = 0, 0
     local colW = math.floor((width - 28 - 8) / 2)
@@ -804,7 +990,7 @@ end
 local function GoldSection(parent, y, width)
     local GD = ns.GoldData
     if not GD then return 0 end
-    local goal = GD.goal
+    local goal = GD.Goal()
     local card = Section(parent, y, width, "Gold", goal and ("%dg for %s"):format(goal.gold, goal.name) or "")
     local cy, x = card.top, 14
     for _, m in ipairs(GD.modules or {}) do
@@ -861,9 +1047,9 @@ if ns.Pages then
     ns.Pages.Summary = function(key)
         if key == "planner" then
             local goal, k = PL.Active()
-            if not k then return "pick something to chase" end
+            if not k then return "nothing picked yet" end
             local _, cur, done, total = X.Evaluate(k)
-            return (GoalTitle(goal) or "?") .. ("  ·  %d/%d"):format(done or 0, total or 0)
+            return total and total > 0 and ("%d of %d steps done"):format(done or 0, total) or "activity picked"
         end
         return summary and summary(key)
     end
@@ -900,43 +1086,210 @@ end
 -- of which instances you entered today (the game keeps no list of 5-player
 -- runs without a lockout).
 -------------------------------------------------------------------------------
-local function Day(t) return date("%Y-%m-%d", t or time()) end
+-- When today's daily things began: the server's daily reset where the client
+-- tells us how far off the next one is, else local midnight. Reals are paid
+-- once per day per boss, and the day turns at the reset, not at midnight.
+local function DayStart(now)
+    now = now or time()
+    local f = C_DateAndTime and C_DateAndTime.GetSecondsUntilDailyReset
+    if type(f) == "function" then
+        local ok, left = pcall(f)
+        left = ok and ns.Plain(left) or nil
+        if type(left) == "number" and left > 0 and left <= 86400 then return now + left - 86400, true end
+    end
+    local d = date("*t", now)
+    d.hour, d.min, d.sec = 0, 0, 0
+    return time(d), false
+end
+PL.DayStart = DayStart
+local function Today(t) return type(t) == "number" and t >= DayStart() end
 
-function PL.NoteInstance()
+-- our name for a dungeon against the client's: the same, or one inside the
+-- other ("Blackrock Spire" is all the client says for both halves, "Dire
+-- Maul" for all three wings)
+local function SameInstance(ours, theirs)
+    if type(ours) ~= "string" or type(theirs) ~= "string" then return false end
+    if ours == theirs then return true, true end
+    if #theirs >= 5 and ours:find(theirs, 1, true) then return true, false end
+    if #ours >= 5 and theirs:find(ours, 1, true) then return true, false end
+    return false
+end
+-- "Blackrock Spire (either half)": what to call a count that cannot be split
+local function SharedLabel(theirs)
+    if theirs == "Blackrock Spire" then return theirs .. " (either half)" end
+    if theirs == "Dire Maul" then return theirs .. " (any wing)" end
+    return theirs
+end
+PL.SharedLabel = SharedLabel
+PL.SameInstance = SameInstance
+
+local function InstanceNow()
     local ok, name, kind = pcall(GetInstanceInfo)
-    if not ok or type(name) ~= "string" or (kind ~= "party" and kind ~= "raid") then return end
-    local db = DB()
+    name, kind = ok and ns.Plain(name) or nil, ok and ns.Plain(kind) or nil
+    if type(name) ~= "string" or (kind ~= "party" and kind ~= "raid") then return nil end
+    return name, kind
+end
+
+-- An empty instance resets itself after 30 minutes; a party leader can reset
+-- it at once. So coming back in is a new entry when the game said "has been
+-- reset", or when you were outside for longer than this.
+local RESET_GAP = 1800
+PL.ENTRY_CAP = 5
+
+local function CountEntry(db, name, kind, now)
     db.runs = db.runs or {}
     local r = db.runs[name]
-    local now = time()
-    if not r or Day(r.last) ~= Day(now) then
+    if not r or not Today(r.last) then
         r = { count = 0, kind = kind }
         db.runs[name] = r
     end
-    if not r.last or now - r.last > 1800 then
-        r.count = (r.count or 0) + 1
-        -- the hourly cap counts entries of any 5-player dungeon
-        if kind == "party" then
-            db.entries = db.entries or {}
-            table.insert(db.entries, now)
-            while #db.entries > 12 do table.remove(db.entries, 1) end
-        end
-    end
+    r.count = (r.count or 0) + 1
     r.last, r.kind = now, kind
+    -- the hourly limit is per dungeon ("reset and enter each dungeon a maximum
+    -- of 5 times per hour"), so the entries are kept per dungeon
+    if kind == "party" then
+        db.entriesBy = db.entriesBy or {}
+        local list = db.entriesBy[name] or {}
+        db.entriesBy[name] = list
+        list[#list + 1] = now
+        while #list > 8 do table.remove(list, 1) end
+    end
 end
 
---- Dungeon entries in the last hour (our own count): n, seconds until the oldest one drops off.
-PL.ENTRY_CAP = 5
-function PL.EntriesHour()
-    local n, oldest = 0, nil
+local function UncountEntry(db, name)
+    local r = db.runs and db.runs[name]
+    if r and (r.count or 0) > 0 then r.count = r.count - 1 end
+    local list = db.entriesBy and db.entriesBy[name]
+    if list and #list > 0 then table.remove(list) end
+end
+
+--- Call on every loading screen and when leaving the world. Notes a dungeon
+--- entry when this is a new copy of the instance, as far as can be told:
+--- a /reload inside is never a new entry; walking back in is one only after a
+--- reset message or more than 30 minutes outside. PL.SampleUnit then corrects
+--- it from a creature's id where the client lets us read one.
+function PL.NoteInstance(isLogin, isReload, leaving)
+    local db = DB()
     local now = time()
-    for _, t in ipairs(DB().entries or {}) do
-        if type(t) == "number" and now - t < 3600 then
-            n = n + 1
-            if not oldest or t < oldest then oldest = t end
+    db.entries = nil                 -- the old pooled list: cannot be split by dungeon
+    local v = db.visit
+    if leaving then
+        if type(v) == "table" and not v.left then v.left = now end
+        return
+    end
+    local name, kind = InstanceNow()
+    if not name then
+        if type(v) == "table" and not v.left then v.left = now end
+        return
+    end
+    local same = type(v) == "table" and v.name == name
+    local new
+    if not same then new = true
+    elseif isReload then new = false
+    elseif v.reset then new = true
+    elseif v.left then new = (now - v.left) > RESET_GAP
+    else new = false end             -- never saw you leave: the same visit
+    if new then
+        db.visit = { name = name, kind = kind, t = now, counted = true }
+        CountEntry(db, name, kind, now)
+    else
+        v.left = nil
+    end
+    PL.needUid = true
+end
+
+-- Every creature of one copy of an instance carries the same number in its
+-- id (Creature-0-server-map-COPY-npc-spawn). A new number is a new copy.
+local function CopyOf(unit)
+    local ok, guid = pcall(UnitGUID, unit)
+    guid = ok and ns.Plain(guid) or nil
+    if type(guid) ~= "string" then return nil end
+    return guid:match("^Creature%-%d+%-%d+%-%d+%-(%d+)%-") or guid:match("^Vehicle%-%d+%-%d+%-%d+%-(%d+)%-")
+end
+
+--- Looks at one unit (target, mouseover, a nameplate) once per loading screen
+--- to learn which copy of the instance this is, and corrects the entry count.
+function PL.SampleUnit(unit)
+    if not PL.needUid then return end
+    -- never in a fight: unit ids can be hidden there, and nothing is lost by
+    -- waiting for the next look at a creature between pulls
+    if InCombatLockdown() then return end
+    local db = DB()
+    local v = db.visit
+    local name, kind = InstanceNow()
+    if not (name and type(v) == "table" and v.name == name) then
+        PL.needUid = false
+        return
+    end
+    local uid = CopyOf(unit)
+    if not uid then return end
+    PL.needUid = false
+    db.lastUid = db.lastUid or {}
+    local prev = db.lastUid[name]
+    local did = "kept"
+    if v.uid == nil then
+        if v.counted and prev == uid then
+            UncountEntry(db, name)        -- back in the copy we already counted
+            v.counted = false
+            did = "uncounted (same copy)"
+        elseif not v.counted and prev and prev ~= uid then
+            CountEntry(db, name, kind, time())
+            v.counted = true
+            did = "counted (new copy)"
+        end
+    elseif v.uid ~= uid then
+        CountEntry(db, name, kind, time())  -- a fresh copy we took for the old one
+        v.t, v.counted = time(), true
+        did = "counted (new copy)"
+    end
+    v.uid, v.reset = uid, nil
+    db.lastUid[name] = uid
+    ns:Diag("planner.copy", ("%s copy %s (was %s): %s"):format(name, uid, tostring(prev), did))
+end
+
+-- "Zul'Farrak has been reset."
+local resetPattern
+local function OnSystemMessage(_, msg)
+    local v = ns.cdb and ns.cdb.planner and ns.cdb.planner.visit
+    if type(v) ~= "table" then return end
+    msg = ns.Plain(msg)
+    if type(msg) ~= "string" then return end
+    if not resetPattern then
+        local fmt = rawget(_G, "INSTANCE_RESET_SUCCESS")
+        if type(fmt) ~= "string" then fmt = "%s has been reset." end
+        resetPattern = "^" .. fmt:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.+)") .. "$"
+    end
+    local which = msg:match(resetPattern)
+    if which and SameInstance(v.name, which) then v.reset = true end
+end
+
+--- Entries of one dungeon in the last hour (our own count): n, seconds until
+--- the oldest drops off, and the name the client counts it under. With no
+--- name: the busiest dungeon, so a caller that asks "is anything capped" gets
+--- a true answer about one dungeon, never a sum over several.
+function PL.EntriesHour(name)
+    local now = time()
+    local bestN, bestLeft, bestName = 0, nil, nil
+    for theirs, list in pairs(DB().entriesBy or {}) do
+        if type(list) == "table" and (name == nil or SameInstance(name, theirs)) then
+            local n, oldest = 0, nil
+            for _, t in ipairs(list) do
+                if type(t) == "number" and now - t < 3600 then
+                    n = n + 1
+                    if not oldest or t < oldest then oldest = t end
+                end
+            end
+            if n > bestN then bestN, bestLeft, bestName = n, oldest and (3600 - (now - oldest)) or nil, theirs end
         end
     end
-    return n, oldest and (3600 - (now - oldest)) or nil
+    return bestN, bestLeft, bestName
+end
+
+--- "5 for Zul'Farrak this hour", or nil when you have not been in.
+function PL.EntryText(name)
+    local n, _, theirs = PL.EntriesHour(name)
+    if n <= 0 then return nil end
+    return ("%d for %s this hour"):format(n, SharedLabel(theirs or name or "this dungeon")), n >= PL.ENTRY_CAP
 end
 
 --- Quests in the log, counted under each zone header: { ["Scholomance"] = 3 }.
@@ -969,7 +1322,7 @@ end
 function PL.RunsToday()
     local out = {}
     for name, r in pairs(DB().runs or {}) do
-        if r.last and Day(r.last) == Day() then out[name] = r.count or 1 end
+        if Today(r.last) and (r.count or 1) > 0 then out[name] = r.count or 1 end
     end
     return out
 end
@@ -1034,11 +1387,79 @@ function PL.Cooldowns()
     return out
 end
 
---- Dungeons ranked by how many wanted pieces drop there: { name, pieces = {names}, ranToday }.
+-- How the run score is put together. One point = a tenth of a certain A piece.
+PL.UNKNOWN_DROP = 0.10      -- a boss drop with no known chance counts as 10%
+-- ASSUMPTION: how often a rare spawn is up when no source gives a figure (Jed
+-- Runewatcher: warcraft.wiki.gg says "rare spawn" and no number). A third.
+PL.RARE_SPAWN = 1 / 3
+-- 200 Reals buy three S pieces (cloak 75, ring 75, libram 50), so one Real is
+-- worth 3 * 20 / 200 points while you still have Reals pieces to buy.
+PL.REAL_POINTS = 0.3
+PL.RERUN_FACTOR = 0.5       -- a dungeon already run today: its loot counts half, its Reals not at all
+
+-- chance per run (0..1), the short condition to show, and whether the chance is a known figure
+local function DropChance(o)
+    local d = o.drop
+    local kind = d and d.kind or "boss"
+    if not d then return PL.UNKNOWN_DROP, nil, false, kind end
+    if d.run then return d.run, d.cond, true, kind end
+    if kind == "quest" then
+        local st = X.QuestState(unpack(d.quests or {}))
+        if st == "active" then return 1, "quest in your log: certain", true, kind end
+        if st == "ready" then return 0, "quest is ready: hand it in, no run needed", true, kind, true end
+        if st == "done" then return 0, "quest already handed in", true, kind end
+        return 0, "pick up the quest first", true, kind
+    elseif kind == "summon" then
+        if X.Count(d.needs) > 0 or X.Count(d.any) > 0 then
+            return d.pct and d.pct / 100 or PL.UNKNOWN_DROP, "summoned with your brazier", d.pct ~= nil, kind
+        end
+        return 0, "needs the Tier 0.5 brazier", true, kind
+    elseif kind == "rare" or kind == "event" then
+        local spawn = d.spawn or (kind == "rare" and PL.RARE_SPAWN or 1)
+        local cond = d.cond
+        if d.pct and cond then cond = ("%g%% %s"):format(d.pct, cond) end
+        return spawn * (d.pct and d.pct / 100 or PL.UNKNOWN_DROP), cond, d.pct ~= nil, kind
+    end
+    return d.pct and d.pct / 100 or PL.UNKNOWN_DROP, nil, d.pct ~= nil, kind
+end
+PL.DropChance = DropChance
+
+-- GuideData.dailies: Reals a full clear pays once a day. "3-5" counts as 3, "11+" as 11.
+local function RealsFor(name, side)
+    local list = ns.GuideData and ns.GuideData.dailies
+    local place = name
+    if name == "Stratholme" then place = side == "undead" and "Stratholme Undead" or "Stratholme Living" end
+    for _, d in ipairs(list or {}) do
+        if d.place == place then
+            local n = tonumber(d.reals) or tonumber(tostring(d.reals):match("^(%d+)"))
+            return n, tostring(d.reals), d.perHour
+        end
+    end
+    return nil
+end
+
+PL.RealsFor = RealsFor
+
+--- Reals you still have to earn for the Reals-vendor pieces you want: short, cost of them all, balance.
+function PL.RealsNeed(wanted)
+    local cost = 0
+    for _, w in ipairs(wanted or PL.Wanted()) do
+        if not w.raid and w.c and w.c.kind == "reals" then cost = cost + (w.c.reals or 0) end
+    end
+    local have = ns.Pages and ns.Pages.Reals and tonumber((ns.Pages.Reals()))
+    return math.max(0, cost - (have or 0)), cost, have
+end
+
+--- Dungeons ranked by what one run is likely to bring: wanted pieces by their
+--- chance per run, quests in the log, and the Reals not yet earned there today.
+--- { name, pieces = {names}, list = {...}, score, expect, known, quests, fav,
+---   ranToday, reals, conditions, ... } best first. Per list entry: name, id,
+--- pct (per kill), chance (per run), kind, cond, boss, fav, grade.
 function PL.DungeonPicks()
     local by, order = {}, {}
     local FG = ns.FG
-    for _, w in ipairs(PL.Wanted()) do
+    local wanted = PL.Wanted()
+    for _, w in ipairs(wanted) do
         if not w.raid and w.c and w.c.kind == "inst" and w.c.group then
             local g = by[w.c.group]
             if not g then
@@ -1050,31 +1471,73 @@ function PL.DungeonPicks()
             local value = (w.opt.grade == "S" and 2 or 1)
             local fav = FG and FG.IsFavourite and FG.IsFavourite(w.opt.id)
             if fav then value = value * 1.5 g.fav = true end
-            -- a known drop chance turns "a piece is here" into "how likely per run";
-            -- unknown chances count as a modest 10%
-            local chance = d and d.pct and (d.pct / 100) or 0.10
-            if d and d.pct then g.expect = g.expect + chance g.known = g.known + 1 end
+            -- chance per run = the chance the boss is there at all x the chance it drops
+            local chance, cond, known, kind, handIn = DropChance(w.opt)
+            if known then g.expect = g.expect + chance g.known = g.known + 1 end
+            if d and d.side == "live side" then g.live = true elseif d and d.key == "stratdead" then g.undead = true end
             g.pieces[#g.pieces + 1] = w.opt.name
-            g.list[#g.list + 1] = { name = w.opt.name, id = w.opt.id, pct = d and d.pct, boss = d and d.boss, fav = fav, grade = w.opt.grade }
-            g.score = g.score + value * chance * 10
+            g.list[#g.list + 1] = { name = w.opt.name, id = w.opt.id, pct = d and d.pct, boss = d and d.boss, fav = fav, grade = w.opt.grade,
+                kind = kind, chance = chance, cond = cond, handIn = handIn }
+            g.gear = (g.gear or 0) + value * chance * 10
         end
     end
     local today = PL.RunsToday()
     local heads = PL.QuestHeaders()
+    local needReals = PL.RealsNeed(wanted)
     for _, g in ipairs(order) do
+        local shared              -- the client's name when it is not ours: counts cannot be split
+        g.ranToday = nil
         for name, n in pairs(today) do
-            if name:find(g.name, 1, true) or g.name:find(name, 1, true) then g.ranToday = n end
+            local same, exact = SameInstance(g.name, name)
+            if same then
+                g.ranToday = math.max(g.ranToday or 0, n)
+                if not exact then shared = name end
+            end
         end
         -- quests in the log that belong to this dungeon make the run worth more
         for head, n in pairs(heads) do
-            if head == g.name or g.name:find(head, 1, true) or head:find(g.name, 1, true) then
+            local same, exact = SameInstance(g.name, head)
+            if same then
                 g.quests = (g.quests or 0) + n
+                if not exact then shared = head end
             end
         end
+        g.shared = shared and SharedLabel(shared) or nil
+        -- Reals: paid once a day per boss, so a dungeon entered since the reset has none left
+        local full, text, perHour = RealsFor(g.name, (g.undead and not g.live) and "undead" or "live")
+        g.realsFull, g.realsText, g.realsPerHour = full, text, perHour
+        g.reals = full and (g.ranToday and 0 or full) or nil
+        g.realsWanted = needReals > 0
+        g.gear = g.gear or 0
+        g.score = g.gear * (g.ranToday and PL.RERUN_FACTOR or 1)
         if g.quests then g.score = g.score + math.min(g.quests, 4) * 0.6 end
-        table.sort(g.list, function(a, b) return (a.pct or 0) > (b.pct or 0) end)
+        if needReals > 0 and g.reals then g.score = g.score + math.min(g.reals, needReals) * PL.REAL_POINTS end
+        table.sort(g.list, function(a, b)
+            if a.chance ~= b.chance then return a.chance > b.chance end
+            return (a.pct or 0) > (b.pct or 0)
+        end)
+        -- our own entry count for this dungeon this hour
+        g.entries, g.entriesLeft = PL.EntriesHour(g.name)
+        g.entriesText, g.capped = PL.EntryText(g.name)
+        -- the short conditions line: what each chance depends on
+        local conds = {}
+        for _, it in ipairs(g.list) do
+            if it.cond and #conds < 3 then
+                conds[#conds + 1] = (it.kind == "rare" or (it.kind == "event" and it.pct)) and it.cond or (it.name .. ": " .. it.cond)
+            end
+        end
+        if g.shared then conds[#conds + 1] = "runs and quests counted for " .. g.shared end
+        g.conditions = #conds > 0 and table.concat(conds, "; ") or nil
     end
-    table.sort(order, function(a, b) return a.score > b.score end)
+    -- a place where nothing can drop for you right now (only a quest not yet
+    -- picked up, a boss you cannot summon) is not a run to suggest
+    for i = #order, 1, -1 do
+        if order[i].score <= 0 then table.remove(order, i) end
+    end
+    table.sort(order, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        return a.name < b.name
+    end)
     return order
 end
 
@@ -1243,7 +1706,7 @@ local function Toast(o, slotLabel, why)
         f:SetScript("OnClick", function(self)
             self:Hide()
             if ns.Sheet then ns.Sheet.selected = self.slotKey end
-            if ns.Guide then ns.Guide:SelectTab("gear") end
+            if ns.Guide and ns.Guide:SelectTab("gear") and ns.Sheet then ns.Guide:ScrollTo(ns.Sheet.detailY) end
         end)
         PL.toast = f
     end
@@ -1281,14 +1744,17 @@ function PL.ScanUpgrades()
     local first = seenInBags == nil
     seenInBags = seenInBags or {}
     local ok, list = pcall(S.Compute)
-    if not ok then return 0 end
+    if not ok then error(list, 0) end       -- the caller logs it once
     local now, found = {}, 0
     for _, r in ipairs(list) do
         local function look(o, raid)
             if not o.id or o.grade == "X" or now[o.id] then return end
             if X.Count(o.id) > 0 and not X.Worn(o.id) then
                 now[o.id] = true
-                local better = (not r.grade) or Better(o.grade, r.grade) or (raid and (o.gain or 0) > 0 and r.state ~= "bis")
+                -- an item the lists cannot rate is not called worse than a listed one,
+                -- and a piece that costs more set bonus than it brings is no upgrade
+                local better = (not r.id) or (r.grade and Better(o.grade, r.grade)) or (raid and r.grade and (o.gain or 0) > 0 and r.state ~= "bis")
+                if better and S.HeldBack and S.HeldBack(r, o) then better = false end
                 if better and not seenInBags[o.id] and not first and (o.grade == "S" or o.grade == "A" or o.grade == "B") then
                     found = found + 1
                     PL.toastSlot = r.def.key
@@ -1303,20 +1769,57 @@ function PL.ScanUpgrades()
     return found
 end
 
+-- The scan reads the whole sheet, and bag events come in bursts (looting,
+-- sorting): one scan a second and a half after the first event covers them
+-- all. A failure is written to the notebook once, not dropped.
+local scanQueued, scanFailed
+local function RunScan()
+    scanQueued = false
+    if InCombatLockdown() then
+        scanQueued = "combat"          -- picked up when the fight ends
+        return
+    end
+    local ok, err = pcall(PL.ScanUpgrades)
+    if not ok and not scanFailed then
+        scanFailed = true
+        ns:Diag("planner.scan", tostring(err))
+    end
+end
+local function QueueScan()
+    if scanQueued then return end
+    scanQueued = true
+    C_Timer.After(1.5, RunScan)
+end
+PL.QueueScan = QueueScan
+
 do
     local prevBag = events.BAG_UPDATE_DELAYED
     events.BAG_UPDATE_DELAYED = function(...)
         if prevBag then prevBag(...) end
-        if not InCombatLockdown() then pcall(PL.ScanUpgrades) end
+        QueueScan()
+    end
+    local prevRegen = events.PLAYER_REGEN_ENABLED
+    events.PLAYER_REGEN_ENABLED = function(...)
+        if prevRegen then prevRegen(...) end
+        if scanQueued == "combat" then
+            scanQueued = false
+            QueueScan()
+        end
     end
     local prevWorld = events.PLAYER_ENTERING_WORLD
-    events.PLAYER_ENTERING_WORLD = function(...)
-        if prevWorld then prevWorld(...) end
-        if seenInBags == nil then pcall(PL.ScanUpgrades) end
-        pcall(PL.NoteInstance)
+    events.PLAYER_ENTERING_WORLD = function(event, isLogin, isReload)
+        if prevWorld then prevWorld(event, isLogin, isReload) end
+        if seenInBags == nil then QueueScan() end
+        pcall(PL.NoteInstance, isLogin, isReload)
         if RequestRaidInfo then pcall(RequestRaidInfo) end
         if TrackDB().shown and not (PL.tracker and PL.tracker:IsShown()) then PL.Tracker(true) end
     end
+    events.PLAYER_LEAVING_WORLD = function() pcall(PL.NoteInstance, nil, nil, true) end
+    events.CHAT_MSG_SYSTEM = function(...) pcall(OnSystemMessage, ...) end
+    -- one look at a creature per loading screen tells which copy of the dungeon this is
+    events.PLAYER_TARGET_CHANGED = function() if PL.needUid then pcall(PL.SampleUnit, "target") end end
+    events.UPDATE_MOUSEOVER_UNIT = function() if PL.needUid then pcall(PL.SampleUnit, "mouseover") end end
+    events.NAME_PLATE_UNIT_ADDED = function(_, unit) if PL.needUid then pcall(PL.SampleUnit, unit) end end
 end
 
 ns:RegisterModule("Planner", {
@@ -1325,7 +1828,7 @@ ns:RegisterModule("Planner", {
         tracker = {
             desc = "show or hide the activity tracker window",
             usage = "/sb tracker",
-            run = function() ns:Print(PL.Tracker() and "Tracker shown: drag it where you want it." or "Tracker hidden.") end,
+            run = function() ns:Print(PL.Tracker() and "Tracker shown. Move it with /sb move." or "Tracker hidden.") end,
         },
         goal = {
             desc = "plan any item: /sb goal <shift-click a link, or an item id>",
@@ -1345,7 +1848,13 @@ ns:RegisterModule("Planner", {
         local goal, key = PL.Active()
         local list = X.List()
         local s = PL.state or {}
+        local n, _, where = PL.EntriesHour()
+        local v = DB().visit
+        local _, server = DayStart()
         return { ("guides %d, goals %d, active %s step %s (%s/%s), RestedXP %s"):format(#list, #DB().goals,
-            tostring(key), tostring(s.cur), tostring(s.done), tostring(s.total), X.HasRXP() and "loaded" or "not loaded") }
+            tostring(key), tostring(s.cur), tostring(s.done), tostring(s.total), X.HasRXP() and "loaded" or "not loaded"),
+            ("entries this hour: %d in %s; last instance %s copy %s; day starts at %s"):format(n, tostring(where),
+                tostring(type(v) == "table" and v.name or nil), tostring(type(v) == "table" and v.uid or nil),
+                server and "the server's daily reset" or "local midnight (the client gave no reset time)") }
     end,
 })

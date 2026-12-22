@@ -50,7 +50,10 @@ local function Build()
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetScript("OnDragStop", function(self)
+        -- it holds secure buttons: nothing is moved once a fight has started
+        ns:AfterCombat("readiness-dragstop", function() self:StopMovingOrSizing() end)
+    end)
     f:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1,
     })

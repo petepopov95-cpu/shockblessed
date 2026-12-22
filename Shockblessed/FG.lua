@@ -59,6 +59,9 @@ local function realmNames()
             out[#out + 1] = r
         end
     end
+    -- Forever Guide 1.40 names its stores "?-Alliance" / "?-Neutral" on this
+    -- client (seen in its saved data, 22 Dec), so "?" is the last thing tried.
+    if not seen["?"] then out[#out + 1] = "?" end
     return out
 end
 
@@ -248,21 +251,51 @@ end
 -------------------------------------------------------------------------------
 -- Shockblessed additions
 -------------------------------------------------------------------------------
--- Best known auction price in copper: Forever Guide's last scan, else
--- Auctionator's. Returns copper, source ("fg" | "auctionator"), info.
-function FG.Value(itemId)
+-- Auctionator's price and how old it is. Its public API gives the age in
+-- whole days; both calls are guarded because it is another author's addon.
+local function auctionator(itemId)
+    local A = rawget(_G, "Auctionator")
+    local api = tbl(A) and tbl(A.API) and tbl(A.API.v1)
+    if not (api and type(api.GetAuctionPriceByItemID) == "function") then return nil end
+    local ok, v = pcall(api.GetAuctionPriceByItemID, "Shockblessed", itemId)
+    v = ok and num(v) or nil
+    if not (v and v > 0) then return nil end
+    local days
+    if type(api.GetAuctionAgeByItemID) == "function" then
+        local oka, d = pcall(api.GetAuctionAgeByItemID, "Shockblessed", itemId)
+        d = oka and num(d) or nil
+        if d and d >= 0 then days = math.floor(d) end
+    end
+    return v, days
+end
+
+-- The best auction price we can find, and how much to trust it.
+-- Returns copper per unit, source ("fg" | "auctionator"), age in seconds
+-- (nil when the source cannot say), info.
+--   info for "fg": { age, qty, avg, gone, shared, side }
+--   info for "auctionator": { age, days }
+-- When both addons know the item and both know its age, the newer one wins;
+-- otherwise Forever Guide's, as before.
+function FG.Quote(itemId)
     itemId = tonumber(itemId)
     if not itemId then return nil end
     local p, info = FG.Price(itemId)
-    if p then return p, "fg", info end
-    local A = rawget(_G, "Auctionator")
-    local api = A and tbl(A.API) and tbl(A.API.v1)
-    if api and type(api.GetAuctionPriceByItemID) == "function" then
-        local ok, v = pcall(api.GetAuctionPriceByItemID, "Shockblessed", itemId)
-        v = ok and num(v)
-        if v and v > 0 then return v, "auctionator" end
+    local ap, days = safe(auctionator, itemId)
+    local aAge = days and days * 86400 or nil
+    -- Auctionator only says "n days ago", which can mean almost n + 1 days:
+    -- it wins only when even that is newer than Forever Guide's scan.
+    if p and ap and info and info.age and days and (days + 1) * 86400 <= info.age then
+        p = nil
     end
+    if p then return p, "fg", info and info.age or nil, info end
+    if ap then return ap, "auctionator", aAge, { age = aAge, days = days } end
     return nil
+end
+
+-- Kept for the callers that only want a price: copper, source, info.
+function FG.Value(itemId)
+    local copper, source, _, info = FG.Quote(itemId)
+    return copper, source, info
 end
 
 -- "12g 40s" from copper

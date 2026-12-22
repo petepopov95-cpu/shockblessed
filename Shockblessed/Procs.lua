@@ -94,12 +94,10 @@ end
 --
 -- In combat the buff cannot be read, and a frame placed inside the engine's
 -- button gets no OnShow (seen on 2026-12-19: proc.probe.* never recorded).
--- So three other signals are watched; whichever fires first drives our
--- countdown, and each one is noted in the diagnostics:
---   hook   our hooks on the button and on the icon texture we hand it, in
---          case the engine shows, hides or re-textures them through Lua
---   count  a counting method of the container ("...Count", "Num..."), polled
---   size   the container's own size, if it follows its shown buttons
+-- The one honest countdown in a fight is the engine's own, inside its icon.
+-- Where that is missing or switched off (/sb icon own), the engine's icon
+-- still shows, without seconds; our own overlay only counts when the aura
+-- itself can be read.
 -------------------------------------------------------------------------------
 function M.MethodNames(obj, keep, limit)
     local names = {}
@@ -142,47 +140,6 @@ function M.WatchEngine(b, icon)
     hook(icon, "SetTexture", "icon", function(v)
         if v == nil then hidden() else shown() end
     end)
-end
-
-local counters, lastCount, lastSize
--- polled with the OnUpdate: returns true / false when a signal says the
--- icon is up / gone, nil when nothing tells
-local function PollContainer()
-    if not container then return nil end
-    if counters == nil then
-        counters = {}
-        local mt = getmetatable(container)
-        local index = mt and mt.__index
-        if type(index) == "table" then
-            for name, fn in pairs(index) do
-                if type(name) == "string" and type(fn) == "function" and name:find("^Get")
-                    and (name:find("Count") or name:find("Num")) then
-                    counters[#counters + 1] = name
-                end
-            end
-        end
-        ns:Diag("proc.containerMethods", M.MethodNames(container, nil, 80))
-    end
-    local verdict
-    for _, name in ipairs(counters) do
-        local ok, v = pcall(container[name], container)
-        v = ok and ns.Plain(v) or nil
-        if type(v) == "number" then
-            if v ~= (lastCount and lastCount[name]) then
-                lastCount = lastCount or {}
-                lastCount[name] = v
-                Signal("count." .. name, v)
-            end
-            verdict = v > 0
-        end
-    end
-    local ok, w = pcall(container.GetWidth, container)
-    w = ok and ns.Plain(w) or nil
-    if w and w ~= lastSize then
-        lastSize = w
-        Signal("size", math.floor(w))
-    end
-    return verdict
 end
 
 -- The engine's aura container: it shows the icon by itself, also when the
@@ -349,7 +306,6 @@ local function Update(fromEvent)
         return
     end
     local aura = FindAura()
-    ns:Diag((InCombatLockdown() and "proc.inCombat." or "proc.outOfCombat.") .. (aura and "found" or "notFound"), "")
     if not aura then
         if active and not probeUp then
             active, mode, durationObject = false, nil, nil
@@ -564,11 +520,13 @@ end
 
 -- An icon can be switched off by itself (procs.hide). The engine's container
 -- is only shown, hidden or switched out of combat.
+-- Always queued, and the setting is read when the queued call runs: off and
+-- on again inside one fight must end as "on".
 local function ShowIcon(key, frame, box)
-    local db = DB()
-    local on = db.enabled and not (db.hide and db.hide[key]) and true or false
-    if frame.sbOn == on then return end
     ns:AfterCombat("proc-show-" .. key, function()
+        local db = DB()
+        local on = db.enabled and not (db.hide and db.hide[key]) and true or false
+        if frame.sbOn == on then return end
         frame.sbOn = on
         frame:SetShown(on)
         if box then pcall(box.SetEnabled, box, on) end
@@ -616,16 +574,17 @@ local function Build()
     BuildMine()
     for _, def in ipairs(M.EXTRA) do pcall(BuildExtra, def) end
 
-    -- checks ten times a second whether the buff is up, and paints the number
+    -- Only our own countdown needs a clock, and only while it is on screen:
+    -- it paints the number and looks ten times a second for the buff's end.
+    -- A new proc arrives by UNIT_AURA. With the engine drawing the countdown
+    -- `active` is never set, so nothing runs here at all.
     local since = 0
     holder:SetScript("OnUpdate", function(_, elapsed)
+        if not active then return end
         since = since + elapsed
         if since >= 0.1 then
             since = 0
             Update(false)
-            local up = PollContainer()
-            if up == true and not probeUp then OnIconShown("count")
-            elseif up == false and probeUp then OnIconHidden("count") end
         end
         -- a guessed countdown that ran out with no signal to end it
         if active and mode == "guess" and probeUp and (startedAt or 0) + (runsFor or 0) + 1 < GetTime() then

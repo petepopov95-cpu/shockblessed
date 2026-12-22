@@ -14,6 +14,12 @@
 -- quests need level 58; four turn-ins). `check = true` = sources disagree.
 --
 -- priority: lower = chase sooner (gain for the effort at 58).
+--
+-- 2026-12-22: the grades in this file are the level-58 ones and are no longer
+-- shown; GearPresets grades the lists now. The `advice` lines are printed on
+-- the Gear page, so the ones that argued with the current grades (hands,
+-- chest, shoulders, feet) were removed and the rest say only what holds in
+-- both presets. Do not put "best" or "beats" in an advice line again.
 -------------------------------------------------------------------------------
 local _, ns = ...
 
@@ -64,13 +70,13 @@ R.slots = {
     { slot = "Neck", inv = { 2 }, priority = 1,
       now = { name = "Nacreous Shell Necklace", id = 22403, grade = "S", where = "Stratholme Live, Cannon Master Willey" },
       final = { name = "Nacreous Shell Necklace", id = 22403, grade = "S", where = "stays BiS until Gorget of Remorse (Hyjal)" },
-      advice = "Free BiS with 1% hit. First thing to farm." },
+      advice = "A free drop with 1% hit." },
 
     { slot = "Shoulders", inv = { 3 }, priority = 2,
       now = { name = "Lightforge Spaulders", id = 16729, grade = "B", where = "Upper Blackrock Spire, The Beast (~19%)" },
       t0 = { id = 16729, soul = { name = "Soulforge Spaulders", id = 226969, grade = "S" }, step = 3, worth = true },
       final = { name = "Soulforge Spaulders", id = 226969, grade = "S", where = "Tier 0.5 step 3" },
-      advice = "The one slot where the T0 -> T0.5 path is BiS. Farm The Beast." },
+      advice = "Lightforge Spaulders drop from The Beast (Upper Blackrock Spire); the Soulforge pair counts toward the set bonuses." },
 
     { slot = "Trinkets", inv = { 13, 14 }, priority = 3,
       now = { name = "Briarwood Reed + Heart of Wyrmthalak", ids = { 12930, 22321 }, grade = "A", where = "UBRS, Jed Runewatcher; LBRS, Overlord Wyrmthalak" },
@@ -100,45 +106,45 @@ R.slots = {
       now = { name = "Lightforge Belt", id = 16723, grade = "C", where = "Bind on Equip: AH, or Stratholme / LBRS trash" },
       t0 = { id = 16723, soul = { name = "Soulforge Belt", id = 226971, grade = "A" }, step = 2, worth = true },
       final = { name = "Belt of the Archmage", id = 18405, grade = "S", where = "Tailoring 295 craft, Bind on Equip (~420g)" },
-      advice = "Soulforge Belt keeps 1% hit and is nearly free; Archmage is the gold sink." },
+      advice = "Soulforge Belt keeps 1% hit and is nearly free; Belt of the Archmage is the gold sink." },
 
     { slot = "Head", inv = { 1 }, priority = 8,
       now = { name = "Stalwart Helm", id = 250599, grade = "S", where = "Blacksmithing 300 craft, Bind on Equip: Auction House" },
       t0 = { id = 16727, soul = { name = "Soulforge Greathelm", id = 226976, grade = "B" }, step = 4, worth = false },
       final = { name = "Stalwart Helm", id = 250599, grade = "S", where = "stays BiS into raid" },
-      advice = "Buy Stalwart Helm. Lightforge Helm only matters for finishing the chain." },
+      advice = "Lightforge Helm is needed to finish the Tier 0.5 chain, whatever you wear." },
 
     { slot = "Feet", inv = { 8 }, priority = 9,
       now = { name = "Greaves of Withering Despair", id = 22240, grade = "S",
               where = "Blackrock Depths, High Interrogator Gerstahn (SixtySim lists it; Forever reworked)", check = true },
       t0 = { id = 16725, soul = { name = "Soulforge Warboots", id = 226974, grade = "A" }, step = 3, worth = false },
       final = { name = "Justice Greaves", id = 280926, grade = "S", where = "Tier 1 token" },
-      advice = "A cheap BRD drop beats the Soulforge boots. Check its stats in game before farming." },
+      advice = nil },
 
     { slot = "Hands", inv = { 10 }, priority = 10,
       now = { name = "Storm Gauntlets", id = 12632, grade = "S", where = "Craft (sources split LW 270 / BS), Auction House", check = true },
       t0 = { id = 16724, soul = { name = "Soulforge Gauntlets", id = 226975, grade = "B" }, step = 2, worth = false },
       final = { name = "Huntmaster's Gauntlets", id = 278277, grade = "S", where = "Hyjal Summit" },
-      advice = "Storm Gauntlets (1% hit, +18 SP) are BiS pre-raid. Lightforge Gauntlets only to unlock step 2." },
+      advice = nil },
 
     { slot = "Back", inv = { 15 }, priority = 11,
       now = { name = "Cloak of Flames", id = 3475, grade = "B", where = "World drop, Bind on Equip" },
       final = { name = "Arcanoweave Cloak", id = 272411, grade = "S", where = "Pix Xizzix, 75 Reals at 60" },
-      advice = "Hold gold for Arcanoweave at 60." },
+      advice = "Arcanoweave is 75 Reals at Pix Xizzix, not gold." },
 
     { slot = "Chest", inv = { 5 }, priority = 12,
       now = { name = "Robes of Dark Summons", id = 280057, grade = "B", where = "Blackmaw Hold, Impaan the Imprisoner" },
       t0 = { id = 16726, soul = { name = "Soulforge Breastplate", id = 226973, grade = "A" }, step = 4, worth = false },
       next = { name = "Dawn Armor", id = 252483, grade = "S", where = "Your own Leatherworking 300 craft" },
       final = { name = "Justice Breastplate", id = 280928, grade = "S", where = "Tier 1" },
-      advice = "Level Leatherworking to 300 for Dawn Armor; it beats Soulforge." },
+      advice = nil },
 
     { slot = "Legs", inv = { 7 }, priority = 13,
       now = { name = "Champion's Legplates", id = 250598, grade = "S", where = "Blacksmithing 300 craft, Auction House" },
       t0 = { id = 16728, soul = { name = "Soulforge Legplates", id = 226972, grade = "B" }, step = 3, worth = false },
       next = { name = "Ironfeather Leggings", id = 252486, grade = "S", where = "Your own Leatherworking 300 craft" },
       final = { name = "Miststalker Leggings", id = 278414, grade = "S", where = "Hyjal Summit" },
-      advice = "Any of the three S crafts; Ironfeather is free once LW is 300." },
+      advice = "Ironfeather Leggings are your own craft once Leatherworking is 300." },
 
     { slot = "Relic (libram)", inv = { 18 }, priority = 14,
       now = { name = "Libram of Truth", id = 22400, grade = "B", where = "Blackrock Depths, Magmus" },

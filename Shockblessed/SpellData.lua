@@ -35,8 +35,8 @@ D.stuns = {
     1328069,                         -- Summon Infernal stun (Forever)
 }
 
--- Crowd control that may or may not count for the seal's bonus. Shown only
--- with the "wide" option on.
+-- Crowd control that may or may not count for the seal's bonus, and that
+-- damage usually breaks. Shown only with the "wide" option on.
 D.wideStuns = {
     6770, 2070, 11297,               -- Sap
     700, 1090, 20663,                -- Sleep
@@ -59,6 +59,14 @@ function D.StunSet(wide)
     if wide then
         for _, id in ipairs(D.wideStuns) do set[id] = true end
     end
+    return set
+end
+
+-- { [id] = true } for the breakable crowd control alone: these are shown
+-- apart from stuns, because one means "hit now" and the other "do not touch".
+function D.WideSet()
+    local set = {}
+    for _, id in ipairs(D.wideStuns) do set[id] = true end
     return set
 end
 

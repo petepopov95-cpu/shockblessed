@@ -43,6 +43,7 @@ local DEFAULTS = {
         stunBox = false,     -- Seal of Command players turn it on
         stunIcon = true,      -- the small engine stun icon beside the bar
         stunWide = false,     -- also sleep / sap / polymorph / banish
+        ccDistinct = true,    -- those show as a blue "CC" icon, apart from real stuns
         judgeMarker = true,
         judgeSeconds = 12,
         execute = true,       -- Hammer of Wrath: light plates at 20% or less
@@ -68,6 +69,8 @@ local DEFAULTS = {
         scale = 1,
         perRow = 4,
         hide = {},            -- [spell name] = true: left out of the square
+        rangeDim = true,      -- a spell that cannot reach its target is dimmed
+        emergencyByHealth = true, -- the bottom row lights only when your health is low
     },
     trinkets = {
         enabled = true,       -- the two-button trinket bar
@@ -83,6 +86,9 @@ local DEFAULTS = {
     },
     character = {
         ilvl = true,          -- item levels on the character and inspect windows
+    },
+    fights = {
+        chat = "notable",     -- after-fight line in chat: "all", "notable" or "off"
     },
     ui = {},                  -- owned by ns.UI (guide, minimap, windows)
 }
@@ -350,9 +356,39 @@ function UI.Ensure()
     return uiReady
 end
 
+-- These belong to one character (ticks, profession timers, pop-out places):
+-- they live in ShockblessedCharDB.ui. Each character starts from a copy of
+-- what the account had, so nothing is lost.
+local CHAR_KEYS = { guideTicks = true, guideTimers = true, guideTimersTold = true,
+    guideLoadoutBackup = true, statFloat = true, trackFloat = true }
+local function DeepCopy(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, x in pairs(v) do out[k] = DeepCopy(x) end
+    return out
+end
+local charReady
+local function CharUI()
+    if not ns.cdb then return nil end
+    if charReady ~= ns.cdb then
+        if type(ns.cdb.ui) ~= "table" then
+            ns.cdb.ui = {}
+            local acc = ns.db and ns.db.ui or {}
+            for k in pairs(CHAR_KEYS) do ns.cdb.ui[k] = DeepCopy(acc[k]) end
+        end
+        charReady = ns.cdb
+    end
+    return ns.cdb.ui
+end
+local function Root(path)
+    local first = path:match("^[^%.]+")
+    if CHAR_KEYS[first] then return CharUI() or UI.Ensure() end
+    return UI.Ensure()
+end
+
 -- path is relative to ShockblessedDB.ui, e.g. "minimap.angle"
 function UI.Get(path)
-    local t = UI.Ensure()
+    local t = Root(path)
     for part in path:gmatch("[^%.]+") do
         if type(t) ~= "table" then return nil end
         t = t[part]
@@ -361,7 +397,7 @@ function UI.Get(path)
 end
 
 function UI.Set(path, value)
-    local t = UI.Ensure()
+    local t = Root(path)
     if not t then return false end
     local keys = {}
     for part in path:gmatch("[^%.]+") do keys[#keys + 1] = part end

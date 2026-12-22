@@ -1,13 +1,17 @@
--- Macros.lua: installs Kaladin's curated Shockadin macros into the game's
--- own macro list (account-wide), so the server stores them. Editing
+-- Macros.lua: Kaladin's curated Shockadin macros for the game's own macro
+-- list (account-wide), so the server stores them. Editing
 -- WTF\...\macros-cache.txt does not work on Forever: the server copy wins.
 --
--- Runs only when you type /sb macros. It never deletes a macro; one that
--- already has a name from the list below is overwritten with the curated text.
+-- Nothing here runs by itself. The set is installed only when you ask:
+-- /sb macros, or the button in Settings > Buttons. It is for paladins only,
+-- makes one attempt per request, checks for free slots first, never deletes
+-- a macro, and saves every macro it replaces so that /sb macros undo can put
+-- it back (ShockblessedDB.macroBackup).
 local _, ns = ...
 
-local MACRO_SET = 1          -- bump when the list changes
+local MACRO_SET = 1          -- the version of the list below
 local ICON = 134400          -- question mark = icon follows #showtooltip
+local ACCOUNT_SLOTS = 120    -- account macros live in indexes 1..120
 
 -- name, body. Kept under 255 characters each.
 local DEFS = {
@@ -38,42 +42,151 @@ local M = {}
 ns.Macros = M
 M.DEFS, M.SET = DEFS, MACRO_SET
 
-function M.Install(quiet)
-    if InCombatLockdown() then
-        ns:AfterCombat("macros", function() M.Install(quiet) end)
-        return
-    end
-    local created, updated, failed = 0, 0, {}
-    for _, def in ipairs(DEFS) do
-        local name, body = def[1], def[2]
-        local idx = GetMacroIndexByName(name)
-        local okc, err
-        if idx and idx > 0 then
-            okc, err = pcall(EditMacro, idx, name, ICON, body)
-            if okc then updated = updated + 1 end
-        else
-            okc, err = pcall(CreateMacro, name, ICON, body, nil)
-            if okc then created = created + 1 end
-        end
-        if not okc then failed[#failed + 1] = name .. ": " .. tostring(err) end
-    end
-
-    local summary = ("set %d: %d created, %d updated, %d failed"):format(
-        MACRO_SET, created, updated, #failed)
-    ns:Diag("macros.install", summary .. (#failed > 0 and (" | " .. table.concat(failed, "; ")) or ""))
-    if #failed == 0 then ns.db.macroSet = MACRO_SET end
-    if not quiet or #failed > 0 then
-        ns:Print("macros " .. summary .. ". Open /macro to see them.")
-        for _, f in ipairs(failed) do print("  " .. f) end
-    end
+function M.IsPaladin()
+    local ok, _, class = pcall(UnitClass, "player")
+    return ok and class == "PALADIN"
 end
 
--- One hint after login until the set has been installed.
-local told = false
+-- Looks before it touches anything. Returns the plan, or nil and a reason.
+--   plan.create   names that need a new account slot
+--   plan.replace  { index, name, icon, body } of your macros that will be overwritten
+--   plan.same     how many are already the curated text
+--   plan.skipped  names taken by one of your character macros (left alone)
+local function Plan()
+    local plan = { create = {}, replace = {}, same = 0, skipped = {} }
+    for _, def in ipairs(DEFS) do
+        local name, body = def[1], def[2]
+        local idx = GetMacroIndexByName(name) or 0
+        if idx > ACCOUNT_SLOTS then
+            plan.skipped[#plan.skipped + 1] = name
+        elseif idx > 0 then
+            local n, icon, text = GetMacroInfo(idx)
+            if text == body then
+                plan.same = plan.same + 1
+            else
+                plan.replace[#plan.replace + 1] = { index = idx, name = n or name, icon = icon, body = text or "", def = def }
+            end
+        else
+            plan.create[#plan.create + 1] = def
+        end
+    end
+    local account = GetNumMacros()
+    plan.free = ACCOUNT_SLOTS - (tonumber(account) or 0)
+    return plan
+end
+
+--- Installs the set. Only ever called because you asked (the command or the
+--- Settings button). One attempt: whatever happens, it does not try again
+--- by itself.
+function M.Install()
+    if not M.IsPaladin() then
+        ns:Print("the macro set is for paladins. Nothing was changed.")
+        return false
+    end
+    if InCombatLockdown() then
+        ns:Print("macros cannot be changed in a fight. Nothing was changed; ask again after it.")
+        return false
+    end
+    local ok, plan = pcall(Plan)
+    if not ok then
+        ns:Diag("macros.install", "could not read the macro list: " .. tostring(plan))
+        ns:Print("the macro list could not be read. Nothing was changed (see /sb debug).")
+        return false
+    end
+    if ns.db then ns.db.macroSet = MACRO_SET end        -- the attempt is on record, whatever follows
+    if #plan.create > plan.free then
+        ns:Diag("macros.install", ("needs %d free slots, has %d"):format(#plan.create, plan.free))
+        ns:Print(("the macro set needs %d free account macro slots and you have %d. Nothing was changed. Free some in /macro, then /sb macros."):format(#plan.create, plan.free))
+        return false
+    end
+
+    -- Save what will be overwritten BEFORE the first write. A macro that still
+    -- holds the curated text from an earlier install keeps its older saved
+    -- original, so installing twice never loses what was yours.
+    local old = type(ns.db.macroBackup) == "table" and ns.db.macroBackup.items or {}
+    local kept = {}
+    for _, e in ipairs(old) do if type(e) == "table" and e.name then kept[e.name] = e end end
+    local items = {}
+    for _, r in ipairs(plan.replace) do
+        items[#items + 1] = { name = r.name, icon = r.icon, body = r.body }
+        kept[r.name] = nil
+    end
+    for _, def in ipairs(DEFS) do
+        if kept[def[1]] then items[#items + 1] = kept[def[1]] end
+    end
+    ns.db.macroBackup = { at = time(), set = MACRO_SET, items = items }
+
+    local created, updated, failed = 0, 0, {}
+    for _, r in ipairs(plan.replace) do
+        local okE, err = pcall(EditMacro, r.index, r.def[1], ICON, r.def[2])
+        if okE then updated = updated + 1 else failed[#failed + 1] = r.def[1] .. ": " .. tostring(err) end
+    end
+    for _, def in ipairs(plan.create) do
+        local okC, err = pcall(CreateMacro, def[1], ICON, def[2], nil)
+        if okC then created = created + 1 else failed[#failed + 1] = def[1] .. ": " .. tostring(err) end
+    end
+
+    local summary = ("set %d: %d added, %d replaced (saved first), %d already in place, %d left alone, %d failed"):format(
+        MACRO_SET, created, updated, plan.same, #plan.skipped, #failed)
+    ns:Diag("macros.install", summary .. (#failed > 0 and (" | " .. table.concat(failed, "; ")) or ""))
+    ns:Print("macros " .. summary .. ". Open /macro to see them.")
+    if updated > 0 then ns:Print(("%d of your own macros were replaced. /sb macros undo puts them back."):format(updated)) end
+    if #plan.skipped > 0 then
+        ns:Print("left alone, because a character macro of yours has the name: " .. table.concat(plan.skipped, ", "))
+    end
+    for _, f in ipairs(failed) do print("  " .. f) end
+    return #failed == 0
+end
+
+--- Puts back every macro the install replaced. Macros the set added stay:
+--- nothing is ever deleted for you.
+function M.Undo()
+    local backup = ns.db and ns.db.macroBackup
+    if type(backup) ~= "table" or type(backup.items) ~= "table" or #backup.items == 0 then
+        ns:Print("there is nothing to undo: no macro of yours was replaced.")
+        return false
+    end
+    if InCombatLockdown() then
+        ns:Print("macros cannot be changed in a fight. Ask again after it.")
+        return false
+    end
+    local restored, failed, left = 0, {}, {}
+    for _, e in ipairs(backup.items) do
+        local okR, err = pcall(function()
+            local idx = GetMacroIndexByName(e.name) or 0
+            if idx > 0 and idx <= ACCOUNT_SLOTS then
+                EditMacro(idx, e.name, e.icon or ICON, e.body or "")
+            else
+                local account = GetNumMacros()
+                if ACCOUNT_SLOTS - (tonumber(account) or 0) < 1 then error("no free macro slot") end
+                CreateMacro(e.name, e.icon or ICON, e.body or "", nil)
+            end
+        end)
+        if okR then restored = restored + 1 else
+            failed[#failed + 1] = tostring(e.name) .. ": " .. tostring(err)
+            left[#left + 1] = e
+        end
+    end
+    -- what could not be put back stays saved for another try
+    if #left > 0 then backup.items = left else ns.db.macroBackup = nil end
+    ns:Diag("macros.undo", ("%d restored, %d failed"):format(restored, #failed))
+    ns:Print(("macros: %d of your own put back%s. Macros the set added are still in /macro; delete them there if you do not want them."):format(
+        restored, #failed > 0 and (", " .. #failed .. " failed and are still saved") or ""))
+    for _, f in ipairs(failed) do print("  " .. f) end
+    return #failed == 0
+end
+
+-- One line at login, only while the set has never been installed (or
+-- refused) on this account, and only for a paladin.
+local hinted = false
 local function Hint()
-    if told or not ns.db or (ns.db.macroSet or 0) >= MACRO_SET then return end
-    told = true
-    ns:Print(("%d Shockadin macros are ready: type /sb macros to add them to your macro list."):format(#DEFS))
+    if hinted or not ns.db or ns.db.macroSet ~= nil then return end
+    hinted = true
+    if not M.IsPaladin() then return end
+    C_Timer.After(6, function()
+        if ns.db.macroSet ~= nil then return end
+        ns:Print(("a set of %d Shockadin macros is ready. /sb macros installs it: nothing is deleted, and /sb macros undo puts your own back."):format(#DEFS))
+    end)
 end
 
 ns:RegisterModule("macros", {
@@ -81,10 +194,16 @@ ns:RegisterModule("macros", {
         PLAYER_ENTERING_WORLD = Hint,
     },
     slash = {
-        macros = { desc = "add or refresh the curated Shockadin macros", run = function() M.Install(false) end },
+        macros = { desc = "install the Shockadin macros, or 'undo' to put your own back", usage = "/sb macros [undo]",
+            run = function(arg)
+                local a = (arg or ""):lower():match("^%s*(%S*)")
+                if a == "undo" then M.Undo() else M.Install() end
+            end },
     },
     dump = function()
-        return { ("installed set %s of %d"):format(tostring(ns.db and ns.db.macroSet), MACRO_SET) }
+        local b = ns.db and ns.db.macroBackup
+        return { ("installed set %s of %d, %d of your macros saved for undo"):format(tostring(ns.db and ns.db.macroSet), MACRO_SET,
+            type(b) == "table" and type(b.items) == "table" and #b.items or 0) }
     end,
 })
 
@@ -160,7 +279,8 @@ function H.Button()
     local db = ns.cdb and ns.cdb.hover or {}
     btn = CreateFrame("Button", "ShockblessedHover", UIParent)
     btn:SetSize(40, 40)
-    btn:SetFrameStrata("HIGH")
+    -- a thing that stays on screen: under the main window, like the rest (Theme.STRATA)
+    btn:SetFrameStrata(T and T.STRATA and T.STRATA.hud or "MEDIUM")
     btn:SetClampedToScreen(true)
     btn:SetMovable(true)
     btn:RegisterForDrag("LeftButton")
@@ -211,7 +331,7 @@ function H.Show(show)
     H.Note()
 end
 
--- back to the middle of the screen, above everything
+-- back to the middle of the screen, and shown again
 function H.Reset()
     ns.cdb.hover = ns.cdb.hover or {}
     local d = ns.cdb.hover
@@ -263,9 +383,20 @@ ns:RegisterModule("hover", {
 -- Move buttons: the one way to move anything Shockblessed puts on screen.
 -- Outside this mode every button is locked. /sb move, or "Move buttons" in
 -- the window header. Ends by itself when a fight starts.
+--
+-- While it is on, each item carries a handle on top of it:
+--   drag          moves it
+--   mouse wheel   one step up or down; with Shift, left or right
+--   right-click   that item goes back to its default place
+-- The banner has Done (keep; Escape does the same) and Cancel (everything
+-- back to where it was when the mode started). Leaving the mode puts back
+-- what it borrowed: a hover button you had hidden is hidden again, and the
+-- window reopens on the page it was on.
 local V = { marked = {} }
 ns.Mover = V
 
+-- A teal tint and a name on a frame while the mode is on. Called by the
+-- modules that own the frames.
 function V.Mark(frame, label)
     if not frame or frame.sbMoveMark then return end
     local t = frame:CreateTexture(nil, "OVERLAY", nil, 7)
@@ -279,24 +410,230 @@ function V.Mark(frame, label)
     V.marked[#V.marked + 1] = frame
 end
 
+local function Cmd(name, arg)
+    return function()
+        local c = ns.commands[name]
+        if c then c.run(arg) end
+    end
+end
+
+-- Everything that can be moved. frame() finds it (most are built on demand,
+-- so it may not exist yet); drag(f) is the part that carries the item's own
+-- drag scripts when that is not the frame itself; reset puts it back to its
+-- default place (true as second result = the place still has to be saved).
+local ITEMS = {
+    { key = "hover", label = "Hover button", frame = function() return _G.ShockblessedHover end,
+        reset = function(f) f:ClearAllPoints() f:SetPoint("CENTER", UIParent, "CENTER", 0, 110) return true end },
+    { key = "ring", label = "Consumables ring", frame = function() return _G.ShockblessedRingButton end, reset = Cmd("ring", "reset") },
+    { key = "dash", label = "Ready square", frame = function() return _G.ShockblessedDashboard end,
+        drag = function(f) return f.grab end, reset = Cmd("dash", "reset") },
+    { key = "trinkets", label = "Trinket bar", frame = function() return _G.ShockblessedTrinketBar end,
+        drag = function(f) return f.drag end, reset = Cmd("trinkets", "reset") },
+    { key = "icon", label = "Revelation icon", frame = function() return _G.ShockblessedProcIcon end,
+        reset = function(f) f:ClearAllPoints() f:SetPoint("CENTER", UIParent, "CENTER", 0, 180) return true end },
+    { key = "stats", label = "Stats window", frame = function() return _G.ShockblessedStats end,
+        reset = function(f) f:ClearAllPoints() f:SetPoint("RIGHT", UIParent, "RIGHT", -40, 0) return true end },
+    { key = "tracker", label = "Activity tracker", frame = function() return _G.ShockblessedTracker end,
+        reset = function(f) f:ClearAllPoints() f:SetPoint("RIGHT", UIParent, "RIGHT", -300, 120) return true end },
+}
+for _, key in ipairs({ "emblem", "vengeance", "soulforge" }) do
+    ITEMS[#ITEMS + 1] = { key = "proc_" .. key, label = key:sub(1, 1):upper() .. key:sub(2) .. " icon",
+        frame = function() return _G["ShockblessedProc_" .. key] end,
+        reset = function()
+            if ns.cdb and type(ns.cdb.procPoints) == "table" then ns.cdb.procPoints[key] = nil end
+            if ns.Procs and ns.Procs.Refresh then ns.Procs.Refresh() end
+        end }
+end
+
+-- Every module saves its place in its own OnDragStop. Running the item's own
+-- start and stop scripts back to back saves the place it has now, in exactly
+-- the form a real drag would, without this file knowing where each one keeps it.
+local function Save(item, f)
+    local d = (item.drag and item.drag(f)) or f
+    if not (d and d.GetScript) then return end
+    local start, stop = d:GetScript("OnDragStart"), d:GetScript("OnDragStop")
+    -- (a hidden item is not picked up; its stop script alone saves the place)
+    if start and d:IsVisible() then pcall(start, d, "LeftButton") end
+    if stop then pcall(stop, d) end
+end
+
+local function Place(f, p)
+    f:ClearAllPoints()
+    f:SetPoint(p[1] or "CENTER", p[2] or UIParent, p[3] or p[1] or "CENTER", p[4] or 0, p[5] or 0)
+end
+
+local function Nudge(item, f, dx, dy)
+    if InCombatLockdown() or not ns.moving then return end
+    local p = { f:GetPoint(1) }
+    if not p[1] then return end
+    p[4], p[5] = (p[4] or 0) + dx, (p[5] or 0) + dy
+    Place(f, p)
+    Save(item, f)
+end
+
+local function ResetOne(item, f)
+    if InCombatLockdown() then return false end
+    local ok, save = pcall(item.reset, f)
+    if not ok then ns:Diag("mover.reset", item.key .. ": " .. tostring(save)) return false end
+    if save then Save(item, f) end
+    return true
+end
+
+--- Puts one item back to its default place, by key ("stats", "tracker",
+--- "hover", ...). Works outside move mode too; Settings uses it.
+function V.ResetItem(key)
+    for _, item in ipairs(ITEMS) do
+        if item.key == key then
+            local f = item.frame()
+            if not f then return false end
+            local was = ns.moving
+            ns.moving = true                -- the items' own drag scripts ask for it
+            local ok = ResetOne(item, f)
+            ns.moving = was
+            return ok
+        end
+    end
+    return false
+end
+
+-- The handle: an invisible button over the item, made once per item.
+local function Handle(item, f)
+    if f.sbMoveHandle then return f.sbMoveHandle end
+    local h = CreateFrame("Button", nil, f)
+    local over = (item.drag and item.drag(f)) or f
+    h:SetAllPoints(over)
+    h:SetFrameLevel((over:GetFrameLevel() or 1) + 10)
+    h:RegisterForClicks("RightButtonUp")
+    h:RegisterForDrag("LeftButton")
+    h:EnableMouseWheel(true)
+    local hl = h:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 0.84, 0.45, 0.18)
+    local function StopDrag(self)
+        if not self.dragging then return end
+        self.dragging = nil
+        local d = (item.drag and item.drag(f)) or f
+        local s = d:GetScript("OnDragStop")
+        if s then pcall(s, d) end
+    end
+    h:SetScript("OnDragStart", function(self)
+        if InCombatLockdown() or not ns.moving then return end
+        local d = (item.drag and item.drag(f)) or f
+        local s = d:GetScript("OnDragStart")
+        if s then
+            self.dragging = true
+            pcall(s, d, "LeftButton")
+        end
+    end)
+    h:SetScript("OnDragStop", StopDrag)
+    -- A fight starting in the middle of a drag: the mode ends inside the
+    -- "fight started" event, where the game still allows the item to be let go.
+    h:SetScript("OnHide", StopDrag)
+    h:SetScript("OnMouseWheel", function(_, delta)
+        if IsShiftKeyDown() then Nudge(item, f, delta, 0) else Nudge(item, f, 0, delta) end
+    end)
+    h:SetScript("OnClick", function(_, button)
+        if button == "RightButton" and ns.moving and ResetOne(item, f) then
+            ns:Print(item.label:lower() .. " is back in its default place.")
+        end
+    end)
+    h:SetScript("OnEnter", function(self)
+        local T = ns.Theme
+        if T and T.TipAt then T.TipAt(self, "down") else GameTooltip:SetOwner(self, "ANCHOR_BOTTOM") end
+        GameTooltip:SetText(item.label, 1, 0.82, 0)
+        GameTooltip:AddLine("Drag to move.", 0.93, 0.89, 0.81)
+        GameTooltip:AddLine("Mouse wheel: one step up or down. With Shift: left or right.", 0.93, 0.89, 0.81, true)
+        GameTooltip:AddLine("Right-click: back to its default place.", 0.93, 0.89, 0.81, true)
+        GameTooltip:Show()
+    end)
+    h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    h:Hide()
+    f.sbMoveHandle = h
+    return h
+end
+
 local banner
 local function Banner()
     if banner then return banner end
+    local T = ns.Theme
     banner = CreateFrame("Frame", "ShockblessedMoveBanner", UIParent)
-    banner:SetSize(430, 54)
+    banner:SetSize(560, 62)
     banner:SetPoint("TOP", UIParent, "TOP", 0, -90)
-    banner:SetFrameStrata("DIALOG")
-    local bg = banner:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.04, 0.06, 0.10, 0.92)
-    local line = banner:CreateTexture(nil, "BORDER"); line:SetPoint("TOPLEFT"); line:SetPoint("TOPRIGHT"); line:SetHeight(2)
-    line:SetColorTexture(0.25, 0.85, 0.80, 1)
-    local a = banner:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    a:SetPoint("TOPLEFT", 12, -9); a:SetText("Moving Shockblessed buttons")
-    local b = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b:SetPoint("TOPLEFT", a, "BOTTOMLEFT", 0, -4); b:SetText("Drag anything tinted teal. Everything locks again when you click Done.")
-    local done = CreateFrame("Button", nil, banner, "UIPanelButtonTemplate")
-    done:SetSize(70, 24); done:SetPoint("RIGHT", -10, 0); done:SetText("Done")
-    done:SetScript("OnClick", function() V.Set(false) end)
+    T.Strata(banner, "flyout")
+    banner:EnableMouse(true)
+    T.FloatFrame(banner, 0.92)
+    local a = T.Text(banner, "card")
+    a:SetPoint("TOPLEFT", 16, -10)
+    a:SetText("Moving Shockblessed buttons")
+    local b = T.Text(banner, "meta")
+    b:SetPoint("TOPLEFT", a, "BOTTOMLEFT", 0, -5)
+    b:SetText("Drag a tinted item. Wheel: one step (Shift: sideways). Right-click: default place.")
+    local done = T.Button(banner, "Done", "primary", 70, function() V.Set(false) end, 26)
+    done:SetPoint("TOPRIGHT", -12, -8)
+    T.Tip(done, "Done", "Keeps the new places and locks everything again. Escape does the same.")
+    local cancel = T.Button(banner, "Cancel", "secondary", 70, function() V.Cancel() end, 26)
+    cancel:SetPoint("RIGHT", done, "LEFT", -6, 0)
+    T.Tip(cancel, "Cancel", "Puts everything back where it was when you started, then locks it.")
+    -- Escape = Done: the game hides this frame, and hiding it ends the mode
+    table.insert(UISpecialFrames, "ShockblessedMoveBanner")
+    banner:Hide()
+    banner:SetScript("OnHide", function() if ns.moving then V.Set(false) end end)
     return banner
+end
+
+-- what the mode found when it started, put back when it ends
+local entry
+
+local function Enter()
+    entry = { places = {} }
+    -- the big window would cover what you want to drag: it steps aside
+    local G = ns.Guide
+    if G and G.IsShown then
+        pcall(function()
+            if G:IsShown() then
+                entry.tab = G.tab
+                G:Hide()
+            end
+        end)
+    end
+    -- the hover button is shown for the length of the mode even if you hid
+    -- it; the saved choice is not touched
+    if ns.Hover and ns.cdb then
+        entry.hoverHidden = (ns.cdb.hover or {}).hidden and true or false
+        pcall(function() ns.Hover.Button():Show() ns.Hover.Refresh() end)
+    end
+    for _, item in ipairs(ITEMS) do
+        local ok, f = pcall(item.frame)
+        if ok and f then
+            local okp, p = pcall(function() return { f:GetPoint(1) } end)
+            if okp and p[1] then entry.places[item.key] = p end
+            local okh, h = pcall(Handle, item, f)
+            if okh and h then h:Show() end
+        end
+    end
+end
+
+local function Leave()
+    for _, item in ipairs(ITEMS) do
+        local ok, f = pcall(item.frame)
+        if ok and f and f.sbMoveHandle then f.sbMoveHandle:Hide() end
+    end
+    local e = entry
+    entry = nil
+    if not e then return end
+    if e.hoverHidden then
+        local b = _G.ShockblessedHover
+        if b then b:Hide() end
+    end
+    -- back to the page you came from, but never into the start of a fight.
+    -- One frame later: Escape closes every special window in the same pass.
+    if e.tab and not InCombatLockdown() then
+        C_Timer.After(0, function()
+            if ns.moving or InCombatLockdown() then return end
+            local G = ns.Guide
+            if G and G.SelectTab then pcall(G.SelectTab, G, e.tab) end
+        end)
+    end
 end
 
 function V.Set(on, quiet)
@@ -308,33 +645,60 @@ function V.Set(on, quiet)
     if not on and InCombatLockdown() then
         ns:AfterCombat("mover", function() V.Set(false, true) end)
     end
+    local was = ns.moving and true or false
     ns.moving = on
     -- parts that have their own lock setting follow the mode
     for _, path in ipairs({ "procs.locked", "trinkets.locked", "dashboard.locked" }) do
         pcall(ns.SetOption, ns, path, not on)
     end
-    if on then
-        -- the big window would cover what you want to drag: close it
-        local G = ns.Guide
-        if G and G.IsShown and G.Hide then pcall(function() if G:IsShown() then G:Hide() end end) end
-        -- make sure everything that can be moved is on screen to be moved
-        if ns.Hover and ns.cdb then pcall(ns.Hover.Show, true) end
-    end
     for _, f in ipairs(V.marked) do
         local m = f.sbMoveMark
         m[1]:SetShown(on); m[2]:SetShown(on)
     end
-    Banner():SetShown(on)
+    if on and not was then
+        local ok, err = pcall(Enter)
+        if not ok then ns:Diag("mover.enter", tostring(err)) end
+    elseif not on then
+        local ok, err = pcall(Leave)
+        if not ok then ns:Diag("mover.leave", tostring(err)) end
+    end
+    if on or banner then Banner():SetShown(on) end
     if ns.Guide and ns.Guide.moveButton and ns.Guide.moveButton.SetSelected then pcall(ns.Guide.moveButton.SetSelected, ns.Guide.moveButton, on) end
-    if not quiet then ns:Print(on and "move mode ON: drag the tinted buttons, then click Done (or /sb move)." or "buttons locked.") end
+    if not quiet then
+        ns:Print(on and "move mode ON: drag the tinted items, then click Done (Escape and /sb move do the same). Cancel puts them back."
+            or "buttons locked.")
+    end
     return true
 end
 function V.Toggle() return V.Set(not ns.moving) end
 
+--- Ends the mode and puts every item back where it was when it started.
+function V.Cancel()
+    if not ns.moving then return false end
+    if InCombatLockdown() then return V.Set(false) end
+    local n = 0
+    for _, item in ipairs(ITEMS) do
+        local p = entry and entry.places[item.key]
+        local ok, f = pcall(item.frame)
+        if p and ok and f then
+            local now = { f:GetPoint(1) }
+            if now[1] ~= p[1] or now[2] ~= p[2] or now[3] ~= p[3]
+                or math.abs((now[4] or 0) - (p[4] or 0)) > 0.01 or math.abs((now[5] or 0) - (p[5] or 0)) > 0.01 then
+                pcall(Place, f, p)
+                pcall(Save, item, f)
+                n = n + 1
+            end
+        end
+    end
+    V.Set(false, true)
+    ns:Print(n > 0 and ("move cancelled: %d back where they were. Buttons locked."):format(n) or "move cancelled: nothing had moved. Buttons locked.")
+    return true
+end
+
 ns:RegisterModule("mover", {
     events = {
         PLAYER_ENTERING_WORLD = function() if not ns.moving then V.Set(false, true) end end,   -- always locked when you log in
-        PLAYER_REGEN_DISABLED = function() if ns.moving then V.Set(false, true); ns:Print("fight started: buttons locked.") end end,
+        PLAYER_REGEN_DISABLED = function() if ns.moving then V.Set(false, true); ns:Print("fight started: buttons locked where they are.") end end,
     },
     slash = {
         move = { desc = "move every Shockblessed button: on, then Done", usage = "/sb move",
@@ -344,16 +708,117 @@ ns:RegisterModule("mover", {
 })
 
 -- ---------------------------------------------------------------------------
--- Cursor ring: a glowing ring (and, once its art ships, a small spear-tip
--- mark) that follows the mouse so it is easy to find. An addon cannot replace
--- the game's own pointer; this is drawn around it and never takes clicks.
+-- Cursor ring: a glowing ring that follows the mouse so it is easy to find.
+--
+-- The rule (22 Dec review): the game owns the pointer, the addon owns the
+-- ring. The ring is drawn around the real pointer, never takes clicks, hides
+-- while you steer with the mouse held and over Shockblessed's own windows,
+-- and pulses once when a fight starts or when you shake the mouse.
+--
+-- Earlier versions swapped the game's pointer for a painted one over the
+-- world. An addon cannot hold the pointer there: the game kept putting its
+-- own back, which flickered, and it needed the software pointer for every
+-- login. That is gone. One optional mode is left (cdb.cursor.mode):
+--   "ring"  the default: only the ring, the pointer is the game's own
+--   "own"   a painted pointer over Shockblessed's own windows only. It needs
+--           the game's software pointer (HardwareCursor 0), which follows the
+--           mouse a little late and can flicker; the setting says so. Leaving
+--           this mode gives the hardware pointer back.
 local K = {}
 ns.CursorRing = K
-local kf
+local kf, driver
 
 local function KDB()
     ns.cdb.cursor = ns.cdb.cursor or {}
     return ns.cdb.cursor
+end
+
+local function GetHW()
+    local ok, v = pcall(function() return (C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("HardwareCursor")) or GetCVar("HardwareCursor") end)
+    return ok and v ~= nil and tostring(v) or nil
+end
+function K.Software() return GetHW() == "0" end
+
+-- The pointer setting is the game's, so it is only written when a mode
+-- needs it or stops needing it, never as a habit at login.
+local function SetHW(value, why)
+    if GetHW() == value then return true end
+    if InCombatLockdown() then
+        ns:AfterCombat("cursor-hw", function() SetHW(value, why) end)
+        return false
+    end
+    local ok = pcall(function()
+        if C_CVar and C_CVar.SetCVar then C_CVar.SetCVar("HardwareCursor", value) else SetCVar("HardwareCursor", value) end
+    end)
+    ns:Diag("cursor.cvar", ("HardwareCursor set to %s (%s): %s, now %s"):format(value, why, tostring(ok), tostring(GetHW())))
+    return ok
+end
+
+function K.Mode()
+    return KDB().mode == "own" and "own" or "ring"
+end
+
+-- Once per character: the retired modes become "ring", and if this addon
+-- had switched the game to its software pointer, the hardware one is restored.
+local function Migrate(db)
+    if db.v == 2 then return end
+    db.v = 2
+    local old = db.mode
+    local ours = old == "swap" or old == "solo" or old == "smart"
+    -- no saved mode meant "swap" too, unless the ring was off; only undo the
+    -- pointer setting where the notebook shows that we were the ones to set it
+    if old == nil and not db.off and ns.db and type(ns.db.diag) == "table" and ns.db.diag["cursor.cvar"] then ours = true end
+    if old ~= "own" then db.mode = "ring" end
+    db.reblank, db.tips, db.file, db.px = nil, nil, nil, nil
+    if ours and db.mode == "ring" then SetHW("1", "the pointer-swap mode is retired") end
+    ns:Diag("cursor.migrate", ("mode %s -> %s, hardware pointer restored: %s"):format(tostring(old), tostring(db.mode), tostring(ours)))
+end
+
+--- Chooses the mode: "ring" or "own". Switching to "own" turns the game's
+--- software pointer on; switching away turns the hardware pointer back on.
+function K.SetMode(mode)
+    local db = KDB()
+    mode = mode == "own" and "own" or "ring"
+    local was = K.Mode()
+    db.mode = mode
+    if mode == "ring" and was == "own" then SetHW("1", "left the painted pointer") end
+    K.Apply()
+end
+
+-- Your own windows: the ring hides over them, and in "own" mode the painted
+-- pointer shows over them.
+local OWN = { "ShockblessedGuide", "ShockblessedReadiness", "ShockblessedStats", "ShockblessedTracker", "ShockblessedRing", "ShockblessedPicker",
+    "ShockblessedTrinketFlyout13", "ShockblessedTrinketFlyout14", "ShockblessedMoveBanner" }
+local function OverOwn()
+    for _, name in ipairs(OWN) do
+        local f = _G[name]
+        if f and f:IsShown() and f:IsMouseOver() then return true end
+    end
+    return false
+end
+
+-- A pointer file the game cannot use shows nothing under the software
+-- pointer (seen live 22 Dec): that hides the real pointer over our windows
+-- while the painted one is drawn at the mouse.
+local BLANK = "Interface\\AddOns\\Shockblessed\\Media\\sb_lab_d"
+local blanked = false
+local function Painted(on)
+    if not kf then return end
+    if on then
+        pcall(SetCursor, BLANK)
+        if not blanked then
+            blanked = true
+            kf.mark:Show()
+        end
+    elseif blanked then
+        blanked = false
+        pcall(SetCursor, nil)
+        kf.mark:Hide()
+    end
+end
+
+function K.Pulse()
+    if kf and kf.pulse and kf.ring:IsShown() then pcall(function() kf.pulse:Stop() kf.pulse:Play() end) end
 end
 
 function K.Build()
@@ -370,421 +835,133 @@ function K.Build()
     if artOn and T.ART.cursor_ring then
         kf.ring:SetTexture(T.MEDIA .. "sb_cursor_ring")
     else
-        -- until the painted ring ships: the soft glow, tinted gold
+        -- without the painted ring: the soft glow, tinted gold
         kf.ring:SetTexture(T and T.MEDIA and (T.MEDIA .. "sb_glow") or "Interface\\Cooldown\\star4")
         kf.ring:SetVertexColor(1, 0.82, 0.35, 0.8)
     end
-    -- the drawn pointer: its tip is its top-left corner, like the real one's.
-    -- Shown while the game's own pointer is blanked (see K.Pointer).
+    -- the painted pointer ("own" mode): its tip is its top-left corner, like the real one's
     kf.mark = kf:CreateTexture(nil, "OVERLAY")
     kf.mark:SetPoint("TOPLEFT", kf, "CENTER", 0, 0)
+    kf.mark:SetTexture((T and T.MEDIA or "Interface\\AddOns\\Shockblessed\\Media\\") .. "sb_curt64_point")
     kf.mark:Hide()
-    local pulse = kf.ring:CreateAnimationGroup()
-    local a = pulse:CreateAnimation("Alpha")
-    a:SetFromAlpha(1); a:SetToAlpha(0.65); a:SetDuration(0.9)
-    pulse:SetLooping("BOUNCE"); pulse:Play()
-    local lastX, lastY
-    kf:SetScript("OnUpdate", function(self)
-        K.Pointer()
-        local x, y = GetCursorPosition()
-        if x == lastX and y == lastY then return end
-        lastX, lastY = x, y
-        local s = UIParent:GetEffectiveScale()
-        self:ClearAllPoints()
-        self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
+    -- one pulse on demand (no endless breathing): dim and back, twice
+    local ok, pulse = pcall(function()
+        local g = kf.ring:CreateAnimationGroup()
+        for i, to in ipairs({ 0.25, 1, 0.25, 1 }) do
+            local a = g:CreateAnimation("Alpha")
+            a:SetFromAlpha(i % 2 == 1 and 1 or 0.25)
+            a:SetToAlpha(to)
+            a:SetDuration(0.14)
+            a:SetOrder(i)
+        end
+        return g
     end)
-    -- the pointer is hidden while you steer with the mouse held: hide the ring too
-    local watch = CreateFrame("Frame")
-    watch:SetScript("OnUpdate", function()
-        if not kf or KDB().off then return end
+    if ok then kf.pulse = pulse end
+
+    -- One handler does everything. Every frame: only the place, and only when
+    -- the mouse moved. About 15 times a second: what the ring and the painted
+    -- pointer should show.
+    driver = CreateFrame("Frame")
+    local lastX, lastY, acc = nil, nil, 0
+    local dir, turns, turnAt = 0, 0, 0
+    driver:SetScript("OnUpdate", function(_, elapsed)
+        local x, y = GetCursorPosition()
+        if x ~= lastX or y ~= lastY then
+            -- a shake: the mouse turns round sideways three times within a second
+            local dx = x - (lastX or x)
+            if dx > 12 or dx < -12 then
+                local d = dx > 0 and 1 or -1
+                if d ~= dir then
+                    local now = GetTime()
+                    turns = (now - turnAt < 0.35) and turns + 1 or 1
+                    turnAt, dir = now, d
+                    if turns >= 4 then turns = 0; K.Pulse() end
+                end
+            end
+            lastX, lastY = x, y
+            local s = UIParent:GetEffectiveScale()
+            kf:ClearAllPoints()
+            kf:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / s, y / s)
+        end
+        if blanked then pcall(SetCursor, BLANK) end      -- only while the painted pointer is up
+        acc = acc + elapsed
+        if acc < 0.066 then return end
+        acc = 0
+        local db = KDB()
         local looking = IsMouselooking and IsMouselooking()
-        if looking and kf:IsShown() then kf:Hide() elseif not looking and not kf:IsShown() then kf:Show() end
+        local okO, over = pcall(OverOwn)
+        over = okO and over
+        local ring = not db.off and not looking and not over
+        if kf.ring:IsShown() ~= ring then kf.ring:SetShown(ring) end
+        if db.mode == "own" then
+            Painted(over and not looking and K.Software() and not (GetCursorInfo and GetCursorInfo()))
+        elseif blanked then
+            Painted(false)
+        end
     end)
     return kf
 end
 
--- The real pointer picture. Research (22 Dec): SetCursor does nothing while
--- the mouse is over the 3D world, and files in Interface\Cursor are ignored.
--- What can work: an invisible full-screen frame that takes mouse MOTION only
--- (clicks and camera drag pass through). While the mouse is "over" it, the
--- game lets SetCursor hold our picture. Modes (cdb.cursor.mode):
---   "swap"  catcher frame, motion also passed on to the world (tooltips, hover)
---   "solo"  catcher frame, motion kept (world shows no tooltip / mouseover)
---   "smart" as solo, but the world is asked what is under the mouse (picture + our own tooltip)
---   "ring"  no pointer swap, only the ring
--- The picture is chosen from what is under the mouse, as far as an addon can tell.
-K.NAMES = { "point", "attack", "loot", "speak", "buy", "repair", "trainer", "quest", "questturnin",
-    "taxi", "inn", "mail", "interact", "herb", "mine", "skin" }
-local catcher, catcherMode
-local lastKind, enterCount = nil, 0
-
-function K.Tex(kind)
-    local db = KDB()
-    local px = db.px == 64 and 64 or 32
-    return (ns.Theme and ns.Theme.MEDIA or "Interface\\AddOns\\Shockblessed\\Media\\")
-        .. (db.file == "tga" and "sb_curt" or "sb_cur") .. px .. "_" .. kind
-end
-
-local TITLE = {
-    { "trainer", "trainer" }, { "flight master", "taxi" }, { "gryphon master", "taxi" }, { "hippogryph master", "taxi" },
-    { "innkeeper", "inn" }, { "repair", "repair" }, { "armorer", "repair" }, { "blacksmith", "repair" }, { "weaponsmith", "repair" },
-    { "merchant", "buy" }, { "vendor", "buy" }, { "supplies", "buy" }, { "goods", "buy" }, { "trade", "buy" }, { "quartermaster", "buy" },
-}
-local function TipText()
-    local out = {}
-    for i = 1, 4 do
-        local fs = _G["GameTooltipTextLeft" .. i]
-        local t = fs and fs.GetText and ns.Plain(fs:GetText())
-        if type(t) == "string" then out[#out + 1] = t:lower() end
-    end
-    return table.concat(out, "\n")
-end
-
-function K.Kind()
-    local ok, kind = pcall(function()
-        if UnitExists("mouseover") then
-            if ns.Plain(UnitIsDead("mouseover")) then
-                if TipText():find("skinnable", 1, true) then return "skin" end
-                return ns.Plain(UnitIsPlayer("mouseover")) and "point" or "loot"
-            end
-            if ns.Plain(UnitCanAttack("player", "mouseover")) then return "attack" end
-            if ns.Plain(UnitIsPlayer("mouseover")) then return "point" end
-            local text = TipText()
-            for _, pair in ipairs(TITLE) do if text:find(pair[1], 1, true) then return pair[2] end end
-            return "speak"
-        end
-        if GameTooltip and GameTooltip:IsShown() and GameTooltip:GetOwner() == UIParent then
-            local text = TipText()
-            if text:find("mailbox", 1, true) then return "mail" end
-            if text:find("herbalism", 1, true) then return "herb" end
-            if text:find("mining", 1, true) then return "mine" end
-            return "interact"
-        end
-        return "point"
-    end)
-    return ok and kind or "point"
-end
-
-local function BuildCatcher(mode)
-    if catcher and catcherMode == mode then return catcher end
-    if InCombatLockdown() then ns:AfterCombat("cursor-catcher", function() K.Apply() end) return catcher end
-    local report = {}
-    if not catcher then
-        catcher = CreateFrame("Frame", "ShockblessedCursorCatcher", UIParent)
-        catcher:SetAllPoints(UIParent)
-        catcher:SetFrameStrata("BACKGROUND")
-        catcher:SetFrameLevel(0)
-        catcher:SetScript("OnEnter", function()
-            enterCount = enterCount + 1
-            if enterCount <= 3 then ns:Diag("cursor.enter", "catcher got the mouse (" .. tostring(catcherMode) .. ")") end
-            lastKind = nil
-        end)
-        catcher:SetScript("OnLeave", function() lastKind = nil; pcall(SetCursor, nil) end)
-    end
-    local function try(name, ...)
-        local fn = catcher[name]
-        if type(fn) ~= "function" then report[#report + 1] = name .. " missing" return false end
-        local ok, err = pcall(fn, catcher, ...)
-        report[#report + 1] = name .. (ok and " ok" or (" refused: " .. tostring(err)))
-        return ok
-    end
-    try("EnableMouse", false)
-    local motion = try("SetMouseMotionEnabled", true) or try("EnableMouseMotion", true)
-    try("SetMouseClickEnabled", false)
-    local passed = try("SetPropagateMouseMotion", mode == "swap")
-    catcherMode = mode
-    catcher:SetShown(motion and true or false)
-    -- Live finding (22 Dec): if the game refuses the pass-through setting (it
-    -- does in combat), the sheet would keep the mouse to itself and hover
-    -- casting on the world dies. Never leave it up in that state.
-    if mode == "swap" and not passed then
-        catcher:Hide()
-        pcall(SetCursor, nil)
-        if InCombatLockdown() then ns:AfterCombat("cursor.apply", function() K.Apply() end) end
-    end
-    ns:Diag("cursor.catcher", mode .. ": " .. table.concat(report, "; "))
-    return catcher
-end
-
-function K.Mode()
-    local db = KDB()
-    if db.off then return "ring" end
-    -- Confirmed live 22 Dec: swap + instant re-blank gives clean changing pictures and keeps
-    -- hover casting. solo and smart block the world mouseover (hover casting dies): retired.
-    local m = db.mode or "swap"
-    if m == "solo" or m == "smart" then m = "swap" end
-    return m      -- swap flickered with a black box on Forever (22 Dec): off unless asked for
-end
-
--- Live finding (22 Dec): with the game's software pointer (HardwareCursor 0)
--- a pointer file the game cannot use shows NOTHING instead of a black box.
--- So the real pointer is blanked that way while the catcher has the mouse,
--- and the pointer picture is drawn by us at the mouse position.
-function K.Software()
-    local ok, v = pcall(function() return (C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("HardwareCursor")) or GetCVar("HardwareCursor") end)
-    return ok and tostring(v) == "0"
-end
-local BLANK = "Interface\\AddOns\\Shockblessed\\Media\\sb_lab_d"
-local shownKind
-local function Mark(kind)
-    if not kf or not kf.mark then return end
-    if not kind then if shownKind then shownKind = nil; kf.mark:Hide() end return end
-    if kind ~= shownKind then
-        shownKind = kind
-        kf.mark:SetTexture((ns.Theme and ns.Theme.MEDIA or "Interface\\AddOns\\Shockblessed\\Media\\") .. "sb_curt64_" .. kind)
-        kf.mark:Show()
-        ns:Diag("cursor.kind", kind)
-    end
-end
-
--- "own" mode: your pointer pictures only over Shockblessed's own windows.
-local OWN = { "ShockblessedGuide", "ShockblessedReadiness", "ShockblessedStats", "ShockblessedTracker", "ShockblessedRing", "ShockblessedPicker", "ShockblessedCursorLab",
-    "ShockblessedTrinketFlyout13", "ShockblessedTrinketFlyout14", "ShockblessedMoveBanner" }
-local function OverOwn()
-    local g = ns.Guide and ns.Guide.frame
-    if g and g.IsShown and g:IsShown() and g:IsMouseOver() then return true end
-    for _, name in ipairs(OWN) do
-        local f = _G[name]
-        if f and f:IsShown() and f:IsMouseOver() then return true end
-    end
-    return false
-end
-
--- "smart" mode: the catcher keeps the mouse (so the game's pointer stays
--- hidden, as in solo), and what is under the mouse in the world is asked for
--- directly (C_TooltipInfo.GetWorldCursor). That gives the pointer picture and
--- lets us show the tooltip ourselves.
-local smartTold, smartTip, smartAt, smartKind = false, false, 0, "point"
-local function LineText(line)
-    local t = line and ns.Plain(line.leftText)
-    return type(t) == "string" and t:lower() or ""
-end
-local function SmartKind(data)
-    local lines = data.lines or {}
-    local text = {}
-    for i = 1, math.min(#lines, 5) do text[#text + 1] = LineText(lines[i]) end
-    text = table.concat(text, "\n")
-    local guid = ns.Plain(data.guid)
-    local kindOf = type(guid) == "string" and guid:match("^(%a+)") or nil
-    if kindOf == "GameObject" or (not guid and #lines > 0) then
-        if text:find("mailbox", 1, true) then return "mail" end
-        if text:find("herbalism", 1, true) then return "herb" end
-        if text:find("mining", 1, true) then return "mine" end
-        return "interact"
-    end
-    if kindOf == "Player" then
-        local c = lines[1] and lines[1].leftColor
-        local r, g = c and ns.Plain(c.r), c and ns.Plain(c.g)
-        if r and g and r > 0.9 and g < 0.3 then return "attack" end
-        return "point"
-    end
-    if text:find("skinnable", 1, true) then return "skin" end
-    if text:find("corpse", 1, true) then return "loot" end
-    local token = guid and UnitTokenFromGUID and ns.Plain(UnitTokenFromGUID(guid))
-    if token then
-        if ns.Plain(UnitIsDead(token)) then return "loot" end
-        if ns.Plain(UnitCanAttack("player", token)) then return "attack" end
-    else
-        local c = lines[1] and lines[1].leftColor
-        local r, g = c and ns.Plain(c.r), c and ns.Plain(c.g)
-        if r and g and r > 0.9 and g < 0.3 then return "attack" end            -- red name: hostile
-        if r and g and r > 0.9 and g > 0.7 then return "attack" end            -- yellow name: attackable neutral
-    end
-    for _, pair in ipairs(TITLE) do if text:find(pair[1], 1, true) then return pair[2] end end
-    return "speak"
-end
-local function SmartTooltip(data)
-    if not data then
-        if smartTip then smartTip = false; GameTooltip:Hide() end
-        return
-    end
-    pcall(function()
-        GameTooltip:SetOwner(UIParent, "ANCHOR_CURSOR_RIGHT", 24, -8)
-        GameTooltip:ClearLines()
-        for i, line in ipairs(data.lines or {}) do
-            local c = line.leftColor
-            local r, g, b = c and c.r or 1, c and c.g or 1, c and c.b or 1
-            if line.leftText then
-                if line.rightText then GameTooltip:AddDoubleLine(line.leftText, line.rightText, r, g, b, r, g, b)
-                else GameTooltip:AddLine(line.leftText, r, g, b, i > 1) end
-            end
-        end
-        GameTooltip:Show()
-        smartTip = true
-    end)
-end
-local function SmartSample()
-    local now = GetTime()
-    if now - smartAt < 0.08 then return smartKind end
-    smartAt = now
-    local ok, data = pcall(function() return C_TooltipInfo and C_TooltipInfo.GetWorldCursor and C_TooltipInfo.GetWorldCursor() end)
-    if not smartTold and (not ok or (C_TooltipInfo == nil) or not (C_TooltipInfo and C_TooltipInfo.GetWorldCursor)) then
-        smartTold = true
-        ns:Print("smart pointer: this client cannot be asked what is under the mouse, so pictures will not change. /sb cursor mode swap goes back.")
-    end
-    smartState = (not (C_TooltipInfo and C_TooltipInfo.GetWorldCursor)) and "the game has no such question"
-        or (not ok and ("refused: " .. tostring(data))) or (type(data) == "table" and data.lines and #data.lines > 0 and "answers") or (smartState == "answers" and "answers" or "asked, no answer yet")
-    if ok and type(data) == "table" and data.lines and #data.lines > 0 then
-        if not smartTold then smartTold = true; ns:Diag("cursor.smart", "world info available") end
-        local okK, kind = pcall(SmartKind, data)
-        smartKind = okK and kind or "point"
-        if KDB().tips ~= false then SmartTooltip(data) end
-    else
-        smartKind = "point"
-        SmartTooltip(nil)
-    end
-    return smartKind
-end
-
--- swap mode: the world puts its own pointer back whenever the mouse is on
--- something it can act on. The game says so (CURSOR_CHANGED), and we blank it
--- again at once instead of waiting for the next frame.
-local reblank, reblankSeen = 0, 0
-local smartState = "not tried"
-function K.Reblank()
-    if lastKind ~= "blank" or K.Mode() ~= "swap" or KDB().reblank == false then return end
-    reblankSeen = reblankSeen + 1
-    if reblank >= 3 then return end
-    reblank = reblank + 1
-    pcall(SetCursor, BLANK)
-end
-ns:On("CURSOR_CHANGED", function() K.Reblank() end)
-ns:On("UPDATE_MOUSEOVER_UNIT", function() K.Reblank() end)
-
-function K.Pointer()
-    reblank = 0
-    local mode = K.Mode()
-    if mode == "own" then
-        local ok, over = pcall(OverOwn)
-        if ok and over and K.Software() and not (GetCursorInfo and GetCursorInfo()) then
-            pcall(SetCursor, BLANK)
-            lastKind = "blank"
-            Mark("point")
-        else
-            if lastKind then lastKind = nil; pcall(SetCursor, nil) end
-            Mark(nil)
-        end
-        return
-    end
-    if mode == "ring" or not catcher or not catcher:IsShown() or not K.Software() then Mark(nil) return end
-    local ok, over = pcall(function()
-        if catcher.IsMouseMotionFocus then return catcher:IsMouseMotionFocus() end
-        return catcher:IsMouseOver()
-    end)
-    if not ok or not over
-        or (GetCursorInfo and GetCursorInfo()) or (SpellIsTargeting and SpellIsTargeting()) or (IsMouselooking and IsMouselooking()) then
-        if lastKind then lastKind = nil; pcall(SetCursor, nil) end
-        if smartTip then smartTip = false; pcall(GameTooltip.Hide, GameTooltip) end
-        Mark(nil)
-        return
-    end
-    pcall(SetCursor, BLANK)
-    lastKind = "blank"
-    Mark(mode == "smart" and SmartSample() or K.Kind())
-end
-
 function K.Apply()
     local db = KDB()
+    Migrate(db)
     local mode = K.Mode()
-    if mode == "ring" or mode == "own" then
-        if catcher then catcher:Hide(); pcall(SetCursor, nil) end
-    else
-        pcall(BuildCatcher, mode)
-        -- the pictures need the game's software pointer: put it in place ourselves at every login
+    -- the painted pointer needs the game's software pointer; nothing else does
+    if mode == "own" and not K.Software() then
+        SetHW("0", "the painted pointer over my windows is on")
         if not K.Software() and not InCombatLockdown() then
-            local ok = pcall(function()
-                if C_CVar and C_CVar.SetCVar then C_CVar.SetCVar("HardwareCursor", "0") else SetCVar("HardwareCursor", "0") end
-            end)
-            ns:Diag("cursor.cvar", "HardwareCursor set to 0: " .. tostring(ok) .. ", now " .. tostring(K.Software()))
+            ns:Print("the painted pointer needs the game's software pointer: type /console HardwareCursor 0 and /reload.")
         end
-        if not K.Software() then ns:Print("pointer pictures need the game's software pointer: type /console HardwareCursor 0 and /reload.") end
     end
-    if db.off then if kf then kf:Hide() end return end
+    if db.off and mode ~= "own" then
+        -- nothing to draw: the per-frame handler stops too
+        if kf then Painted(false) kf:Hide() end
+        if driver then driver:Hide() end
+        return
+    end
     local f = K.Build()
     local size = db.size or 36
     f:SetSize(size, size)
-    if f.mark then local m = db.ptr or 36; f.mark:SetSize(m, m) end
+    local m = db.ptr or 36
+    f.mark:SetSize(m, m)
+    if mode ~= "own" then Painted(false) end
     f:Show()
+    driver:Show()
 end
 
 ns:RegisterModule("cursor", {
-    events = { PLAYER_ENTERING_WORLD = function() if ns.cdb then pcall(K.Apply) end end },
+    events = {
+        PLAYER_ENTERING_WORLD = function() if ns.cdb then pcall(K.Apply) end end,
+        PLAYER_REGEN_DISABLED = function() K.Pulse() end,
+    },
     slash = {
-        cursor = { desc = "glowing ring around the mouse pointer", usage = "/sb cursor [on|off|size 20-160|mode swap|mode own|mode ring|px 20-96|reblank on|reblank off]  (no word = show the state)",
+        cursor = { desc = "glowing ring around the mouse pointer", usage = "/sb cursor [on|off|size 20-160|mode ring|mode own|px 20-96]  (no word = show the state)",
             run = function(arg)
                 local a, n = (arg or ""):lower():match("^%s*(%S*)%s*(%S*)")
                 local db = KDB()
                 if a == "on" then db.off = nil
                 elseif a == "off" then db.off = true
+                elseif a == "toggle" then db.off = not db.off or nil
                 elseif a == "size" and tonumber(n) then db.size = math.max(20, math.min(160, tonumber(n)))
-                elseif a == "mode" and (n == "swap" or n == "ring" or n == "own") then db.mode = n
-                elseif a == "reblank" then if n == "off" then db.reblank = false else db.reblank = nil end
-                elseif a == "tips" then if n == "off" then db.tips = false else db.tips = nil end
                 elseif a == "px" and tonumber(n) then db.ptr = math.max(20, math.min(96, tonumber(n)))
-                elseif a == "file" and (n == "blp" or n == "tga") then db.file = n
-                elseif a == "lab" then K.Lab() return
-                elseif a == "test" then
-                    -- over any window: does the game accept our pointer file at all?
-                    ns:Print("pointer test: " .. tostring(select(2, pcall(SetCursor, K.Tex("attack")))) .. " (hold the mouse over a Shockblessed window)")
+                elseif a == "mode" and (n == "ring" or n == "own") then K.SetMode(n)
+                elseif a == "mode" then
+                    ns:Print("pointer modes: ring (the game's own pointer, the default) or own (a painted pointer over Shockblessed's windows). The mode that swapped the pointer everywhere is gone: it flickered.")
                     return
-                elseif a == "toggle" then db.off = not db.off or nil end
+                end
                 K.Apply()
-                ns:Print("cursor ring " .. (db.off and "off" or ("on, size " .. (db.size or 36))) .. ("; pointer mode %s, drawn at %s px, software pointer %s"):format(K.Mode(), tostring(db.ptr or 36), K.Software() and "on" or "off")
-                    .. "; smart: " .. smartState .. "; pointer put back by the game " .. reblankSeen .. " times")
+                ns:Print(("cursor ring %s; painted pointer %s; the game's pointer is %s"):format(
+                    db.off and "off" or ("on, size " .. (db.size or 36)),
+                    K.Mode() == "own" and ("over my windows, " .. tostring(db.ptr or 36) .. " px") or "off",
+                    K.Software() and "the software one" or "the hardware one"))
             end },
     },
-    dump = function() local db = ns.cdb and ns.cdb.cursor or {} return { ("cursor ring: %s, size %s"):format(db.off and "off" or "on", tostring(db.size or 36)) } end,
+    dump = function()
+        local db = ns.cdb and ns.cdb.cursor or {}
+        return { ("cursor ring: %s, size %s, mode %s, HardwareCursor %s"):format(db.off and "off" or "on", tostring(db.size or 36),
+            tostring(db.mode or "ring"), tostring(GetHW())) }
+    end,
 })
-
--- ---------------------------------------------------------------------------
--- Pointer lab (/sb cursor lab): a small window of numbered squares. Holding
--- the mouse over a square asks the game to show one test pointer file; the
--- square that shows the coin pouch (not a black box, not the gauntlet) names
--- the file format this client accepts for SetCursor.
-local LAB = {
-    { "1", "sb_lab_a", "BLP raw 32" }, { "2", "sb_lab_b", "BLP palette 32" }, { "3", "sb_lab_c", "BLP palette+mips 32" },
-    { "4", "sb_lab_d", "TGA 32" }, { "5", "sb_lab_e", "BLP palette 64" }, { "6", "sb_lab_f", "TGA 64" },
-    { "7", "sb_lab_g", "BLP palette 128" }, { "8", "sb_lab_d.tga", "TGA 32 with .tga" }, { "9", "sb_lab_b.blp", "BLP palette 32 with .blp" },
-    { "A", "ATTACK_CURSOR", "game's own sword (control)", true }, { "B", "Interface\\Cursor\\Taxi", "game's own boot/wing (control)", true },
-    { "C", "Interface\\Cursor\\sb_lab_b", "game folder: BLP palette 32", true },
-    { "D", "Interface\\Cursor\\sb_lab_a", "game folder: BLP raw 32", true },
-    { "E", "Interface\\Cursor\\sb_lab_d", "game folder: TGA 32", true },
-    { "F", "Interface\\Cursor\\sb_lab_e", "game folder: BLP palette 64", true },
-}
-local lab
-function K.Lab()
-    if lab then lab:SetShown(not lab:IsShown()) return lab end
-    local media = (ns.Theme and ns.Theme.MEDIA) or "Interface\\AddOns\\Shockblessed\\Media\\"
-    lab = CreateFrame("Frame", "ShockblessedCursorLab", UIParent)
-    lab:SetSize(4 * 74 + 20, 4 * 74 + 64)
-    lab:SetPoint("CENTER", 0, 60)
-    lab:SetFrameStrata("DIALOG")
-    lab:EnableMouse(true)
-    local bg = lab:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.07, 0.11, 0.96)
-    local title = lab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOPLEFT", 12, -8); title:SetText("Pointer test: hold the mouse on each square")
-    local sub = lab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3); sub:SetText("Which squares turn the pointer into a coin pouch?")
-    local close = CreateFrame("Button", nil, lab, "UIPanelCloseButton"); close:SetPoint("TOPRIGHT", 2, 2)
-    lab.note = lab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    lab.note:SetPoint("BOTTOMLEFT", 12, 8)
-    for i, def in ipairs(LAB) do
-        local b = CreateFrame("Frame", nil, lab)
-        b:SetSize(66, 66)
-        b:SetPoint("TOPLEFT", 12 + ((i - 1) % 4) * 74, -44 - math.floor((i - 1) / 4) * 74)
-        b:EnableMouse(true)
-        local t = b:CreateTexture(nil, "BACKGROUND"); t:SetAllPoints(); t:SetColorTexture(0.16, 0.22, 0.30, 1)
-        local n = b:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge"); n:SetPoint("CENTER"); n:SetText(def[1])
-        local path = def[4] and def[2] or (media .. def[2])
-        b:SetScript("OnEnter", function()
-            local ok, res = pcall(SetCursor, path)
-            lab.note:SetText(def[1] .. ": " .. def[3] .. (ok and "" or "  (refused)"))
-            ns:Diag("cursor.lab." .. def[1], def[3] .. " -> " .. tostring(ok) .. " " .. tostring(res))
-        end)
-        b:SetScript("OnLeave", function() pcall(SetCursor, nil); lab.note:SetText("") end)
-    end
-    return lab
-end
 
 -- ---------------------------------------------------------------------------
 -- Hover casting, second way. The game's own mouseover setting already covers

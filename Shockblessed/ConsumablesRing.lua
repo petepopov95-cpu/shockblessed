@@ -3,13 +3,16 @@
 --
 -- A button on screen opens a ring with one chamber per consumable slot.
 --   button  left: open or close the ring (works in combat)
---           right: the readiness panel; shift-drag: move it
---   chamber left: use the item (works in combat), then the ring closes
+--           right: the readiness panel; it moves in move mode (/sb move)
+--   chamber left: use the item (works in combat); the ring stays open and
+--                 closes from its centre or from the button
 --           right: a list of that slot's items with bag counts; click one
 --                  to make it the slot's item (out of combat)
 --
 -- Every secure attribute is written out of combat. A change that arrives in
--- a fight (you looted a new potion) is applied when the fight ends.
+-- a fight (you looted a new potion, or drank the last one) is applied when
+-- the fight ends; until then a chamber shows the item its button really
+-- holds, greyed at zero, never one it cannot use.
 -------------------------------------------------------------------------------
 local _, ns = ...
 local D = ns.ConsumableData
@@ -22,7 +25,7 @@ local MEDIA = "Interface\\AddOns\\Shockblessed\\Media\\"
 local BUTTON, CHAMBER, ICON, HUB = 44, 52, 34, 58
 local GOLD = { 1, 0.82, 0.3 }
 
--- Painted wheel (Kaladin's art, Media\sb_wheel / sb_socket / sb_hub ...):
+-- Painted wheel (the author's art, Media\sb_wheel / sb_socket / sb_hub ...):
 -- the socket ring is drawn above the icon, whose corners hide under it.
 local SOCKET_HOLE = 0.70       -- the socket's round window, as a share of its width
 local WHEEL_FIELD = 0.80       -- the backdrop's dark field, as a share of its width
@@ -127,11 +130,18 @@ end
 
 -- Visual state of one use-button; safe in combat (no secure writes).
 function R.PaintUseButton(b, st)
-    local itemKey = st.item
+    local itemKey, count = st.item, st.count
+    if InCombatLockdown() and b.itemKey and b.itemKey ~= itemKey and D.items[b.itemKey] then
+        -- The slot moved on to another item (the preferred one ran out), but
+        -- the button cannot change in a fight. Show what a click will really
+        -- use: the old item, with its real count.
+        itemKey = b.itemKey
+        count = C:Count(itemKey)
+    end
     b.icon:SetTexture(C:Icon(itemKey))
-    b.icon:SetDesaturated(st.count == 0)
-    b.icon:SetAlpha(st.count == 0 and (b.painted and 0.3 or 0.45) or 1)
-    b.count:SetText(st.count > 0 and st.count or "")
+    b.icon:SetDesaturated(count == 0)
+    b.icon:SetAlpha(count == 0 and (b.painted and 0.3 or 0.45) or 1)
+    b.count:SetText(count > 0 and count or "")
     local item = D.items[itemKey]
     if item and item.id then
         local ok, start, duration = pcall(C_Container.GetItemCooldown, item.id)
@@ -142,6 +152,8 @@ function R.PaintUseButton(b, st)
             else pcall(b.cooldown.SetCooldown, b.cooldown, 0, 0) end
         end
     end
+    itemKey = st.item
+    item = D.items[itemKey]
     if itemKey ~= b.itemKey or (item and item.id) ~= b.itemId then
         if InCombatLockdown() then
             ns:AfterCombat("ring-actions", R.WriteAll)
@@ -320,8 +332,11 @@ local function Build()
         if ns.moving and not InCombatLockdown() then self:StartMoving() end
     end)
     button:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        SavePosition(self)
+        -- a secure button: a drag that a fight interrupted ends with the fight
+        ns:AfterCombat("ring-dragstop", function()
+            self:StopMovingOrSizing()
+            SavePosition(self)
+        end)
     end)
     if ns.Mover then ns.Mover.Mark(button, "consumables") end
     local art = button:CreateTexture(nil, "BACKGROUND")
@@ -351,7 +366,7 @@ local function Build()
         GameTooltip:SetText("Consumables", 1, 1, 1)
         GameTooltip:AddLine(("%d of %d buffs active%s"):format(have, want, C.stale and " (before combat)" or ""),
             GOLD[1], GOLD[2], GOLD[3])
-        GameTooltip:AddLine("Left-click: ring   Right-click: readiness   Shift-drag: move", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Left-click: ring   Right-click: readiness   Move: /sb move", 0.6, 0.6, 0.6)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", GameTooltip_Hide)
@@ -377,6 +392,7 @@ local function Build()
     ring:SetScript("OnShow", function()
         fade:Restart()
         C:Refresh()
+        R.KeepOnScreen()                -- after the refresh: that may have resized the ring
     end)
     ring:SetScript("OnHide", R.HidePicker)
 
@@ -439,7 +455,7 @@ local function Build()
         end
         b:HookScript("OnEnter", function() hub.caption:SetText(slot.label) end)
         b:HookScript("OnLeave", function() hub.caption:SetText("") end)
-        -- using an item leaves the ring open (Kaladin, 22 Dec): it closes only
+        -- using an item leaves the ring open (the author, 22 Dec): it closes only
         -- from its centre or from the on-screen button
         R.Register(b)
         R.chambers[slot.key] = b
@@ -457,6 +473,35 @@ local function Build()
     C:Refresh()
     R.Layout()
     R.WriteAll()
+end
+
+-- The ring is centred on its button; near a screen edge some chambers would
+-- be off screen and out of reach. So it is shifted inward by what sticks out.
+-- It holds secure buttons: in a fight it stays where it last was.
+function R.KeepOnScreen()
+    local ring, button = R.ring, R.button
+    if not ring or not button or InCombatLockdown() then return end
+    local ok, err = pcall(function()
+        local x, y = button:GetCenter()
+        local w, h = ring:GetSize()
+        local scale = button:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+        if not (x and y and w and h and sw and sh) or w <= 0 or sw <= 0 or scale <= 0 then return end
+        x, y, w, h = x * scale, y * scale, w * scale / 2 + 4, h * scale / 2 + 4
+        local dx, dy = 0, 0
+        if w * 2 <= sw then
+            if x - w < 0 then dx = w - x elseif x + w > sw then dx = sw - w - x end
+        end
+        if h * 2 <= sh then
+            if y - h < 0 then dy = h - y elseif y + h > sh then dy = sh - h - y end
+        end
+        dx, dy = math.floor(dx / scale + 0.5), math.floor(dy / scale + 0.5)
+        if dx == ring.shiftX and dy == ring.shiftY then return end
+        ring.shiftX, ring.shiftY = dx, dy
+        ring:ClearAllPoints()
+        ring:SetPoint("CENTER", button, "CENTER", dx, dy)
+    end)
+    if not ok then ns:Diag("ring.clamp", tostring(err)) end
 end
 
 -- Places a chamber for every group that is shown (the core groups, plus any
@@ -536,8 +581,12 @@ end
 ns:RegisterModule("ring", {
     events = {
         PLAYER_LOGIN = function()
-            Build()
-            ApplyShown()
+            -- the ring is made of secure buttons: after a login or /reload
+            -- in a fight it is built when the fight ends
+            ns:AfterCombat("ring-build", function()
+                Build()
+                ApplyShown()
+            end)
         end,
         PLAYER_REGEN_DISABLED = function() R.HidePicker() end,
     },

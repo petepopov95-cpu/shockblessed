@@ -4,7 +4,7 @@ A Shockadin war room for **WoW: Forever**: nameplates, a ready square, a consuma
 
 ![Shockblessed](docs/page-1.jpg)
 
-**[See everything it does (PDF, 18 pages)](docs/Shockblessed-showcase.pdf)**
+**[See everything it does (PDF, 19 pages)](docs/Shockblessed-showcase.pdf)**
 
 ## Download
 
@@ -40,19 +40,21 @@ EllesmereUI is made by someone else and is not free to redistribute, so it is li
 
 | | |
 |---|---|
-| ![Overview](docs/page-4.jpg) | ![Consumables wheel](docs/page-8.jpg) |
-| ![In a fight](docs/page-12.jpg) | ![Pointer](docs/page-14.jpg) |
+| ![History](docs/page-2.jpg) | ![Overview](docs/page-3.jpg) |
+| ![Gear](docs/page-4.jpg) | ![In a fight](docs/page-13.jpg) |
 
-![Painted UI, with EllesmereUI](docs/page-16.jpg)
+![Painted UI, with EllesmereUI](docs/page-17.jpg)
 
 ## Good to know
 
 - It was built for one character: a level 60 Human Shockadin with Alchemy and Leatherworking. Gear grades, gold plans and stat marks assume that.
-- `/sb macros` adds 21 macros to your account list. It never deletes a macro, but it does overwrite one that already has the same name, such as `Judge` or `Heal`.
-- The painted mouse pointer switches on the game's software pointer. `/sb cursor off` hides it, and `/console HardwareCursor 1` puts the game setting back.
+- Nothing is installed until you type `/sb macros`, which adds 21 macros to your account list. It never deletes a macro. It overwrites one that already has the same name, such as `Judge` or `Heal`, and `/sb macros undo` puts yours back.
+- The mouse pointer is the game's own, with a glowing ring so you can find it in a fight. A painted pointer is an option in Settings, Mouse; it uses the game's software pointer and can flicker.
+- The History page keeps your fights, gold, gear and craft prices on your own computer. After each fight it tells you how many enemies, how long, your DPS, and whether that was above or below your usual. `/sb fight` lists the last five.
+- `tools/shockblessed_import.py` copies that history, and your Forever Guide and Auctionator prices, into a DuckDB database for your own analysis. It needs Python 3 and `pip install duckdb`. See `tools/README.md`.
 - `/sb settings` has seven tabs for colours, sizes and what shows, and can keep separate settings for the open world, dungeons, raids and battlegrounds.
 - `/sb help` lists every command. `/sb move` unlocks every button so you can place it.
-- Gold rates and prices are estimates from December 2026.
+- Each gold rate says whether it is measured, reported or an estimate, and you can time a farm yourself with Start this farm.
 
 ## Credits
 

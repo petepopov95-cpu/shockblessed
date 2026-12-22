@@ -308,6 +308,34 @@ local function ParseLine(line, step, comment)
     step.elements[#step.elements + 1] = el
 end
 
+-- what a step is about, as a short key: "collect:22403", "zone:Feralas",
+-- "turnin:8961", or a number made from its words when it has nothing else
+local ID_FIELDS = { "quest", "item", "zone", "faction", "skill", "gold", "currency" }
+local function StepId(s)
+    for _, e in ipairs(s.elements) do
+        if e.tag ~= "text" then
+            local arg
+            for _, f in ipairs(ID_FIELDS) do
+                if arg == nil and e[f] ~= nil then arg = e[f] end
+            end
+            if arg == nil and e.quests then arg = table.concat(e.quests, "+") end
+            local extra = (e.tag == "complete" and e.obj) and ("." .. e.obj) or ""
+            return e.tag .. ":" .. tostring(arg) .. extra
+        end
+    end
+    -- words only: digits and colour codes are left out so a live price or a
+    -- count in the sentence does not rename the step
+    local words = ""
+    for _, e in ipairs(s.elements) do words = words .. (e.text or "") end
+    if s.who then words = words .. table.concat(s.who, ",") end
+    local p = s.pins and s.pins[1]
+    if p then words = words .. tostring(p.zone) end
+    words = words:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%d", "")
+    local h = 5381
+    for i = 1, #words do h = (h * 33 + words:byte(i)) % 2147483647 end
+    return "text:" .. h
+end
+
 local function ParseSteps(text)
     local steps = {}
     local step
@@ -335,6 +363,15 @@ local function ParseSteps(text)
             s.index = #out + 1
             out[#out + 1] = s
         end
+    end
+    -- A name for each step that does not move when the guide grows or shrinks
+    -- (a planner goal gains a key step, loses a skill step): what the step
+    -- asks for, not where it stands. Hand ticks and travel latches use it.
+    local seen = {}
+    for _, s in ipairs(out) do
+        local id = StepId(s)
+        seen[id] = (seen[id] or 0) + 1
+        s.id = seen[id] > 1 and (id .. "#" .. seen[id]) or id
     end
     return out
 end
@@ -413,6 +450,37 @@ X.Worn = Worn
 
 local function Zone()
     return (GetRealZoneText and GetRealZoneText()) or (GetZoneText and GetZoneText()) or ""
+end
+
+-- Are you at (or inside) a place? The zone name, or the instance you stand
+-- in; "Blackrock Spire" counts for "Upper Blackrock Spire" because the client
+-- has one name for both halves.
+local function InPlace(name)
+    if type(name) ~= "string" or name == "" then return false end
+    local zone = ns.Plain(Zone())
+    if zone == name then return true end
+    local ok, inst, kind = pcall(GetInstanceInfo)
+    inst = ok and ns.Plain(inst) or nil
+    kind = ok and ns.Plain(kind) or nil
+    if type(inst) ~= "string" or (kind ~= "party" and kind ~= "raid") then return false end
+    return inst == name or (#inst >= 5 and name:find(inst, 1, true) ~= nil) or (#name >= 5 and inst:find(name, 1, true) ~= nil)
+end
+X.InPlace = InPlace
+
+--- "done" (handed in), "ready" (in the log, objectives met), "active" (in the
+--- log) or nil, for the first of the given quest ids that is any of those.
+function X.QuestState(...)
+    local best
+    for i = 1, select("#", ...) do
+        local q = select(i, ...)
+        if type(q) == "number" then
+            if TurnedIn(q) then return "done" end
+            if OnQuest(q) then
+                if QuestComplete(q) then best = "ready" elseif not best then best = "active" end
+            end
+        end
+    end
+    return best
 end
 
 local function Standing(faction)
@@ -556,6 +624,33 @@ local function Ticks(key)
     return cdb.rxp.ticks[key]
 end
 
+-- Travel steps you have reached, per guide: { [step id] = true }. A travel
+-- step is true only while you stand in its zone, so without this it turned
+-- back into the current step the moment you walked into the dungeon.
+local function Arrived(key, create)
+    local cdb = ns.cdb
+    if not cdb then return nil end
+    cdb.rxp = cdb.rxp or {}
+    cdb.rxp.arrived = cdb.rxp.arrived or {}
+    if create and not cdb.rxp.arrived[key] then cdb.rxp.arrived[key] = {} end
+    return cdb.rxp.arrived[key]
+end
+
+-- Ticks used to be stored under the step's number. Move them to the step's
+-- id once, by position (the best that can be known about an old tick).
+local function MigrateTicks(ticks, steps)
+    local old
+    for k in pairs(ticks) do
+        if type(k) == "number" then old = old or {} old[#old + 1] = k end
+    end
+    if not old then return end
+    for _, i in ipairs(old) do
+        local on = ticks[i]
+        ticks[i] = nil
+        if on == true and steps[i] and steps[i].id then ticks[steps[i].id] = true end
+    end
+end
+
 --- Evaluates every step of a guide. Returns steps (each with .state =
 --- "done" / "skipped" / "current" / "next" / "todo", and per element .done /
 --- .prog), the current index, done count and total.
@@ -571,9 +666,12 @@ function X.EvaluateNow(key)
     local steps = X.Steps(key)
     if not steps then return nil end
     local ticks = Ticks(key)
+    MigrateTicks(ticks, steps)
+    local arrived = Arrived(key)
     local n = #steps
     for _, s in ipairs(steps) do
         s.skipped = false
+        s.here = nil
         if s.gates then
             for _, g in ipairs(s.gates) do
                 if not Gate(g) then s.skipped = true end
@@ -589,6 +687,13 @@ function X.EvaluateNow(key)
             local f = EVAL[e.tag]
             if f and (e.tag ~= "zone" or zoneOnly) then
                 local ok, d, prog = pcall(f, e)
+                if ok and e.tag == "zone" then
+                    -- inside the place the step travels to counts as there
+                    -- (#arrive, written by the planner), and so does having
+                    -- been there once for this guide
+                    s.here = d == true or (type(s.arrive) == "string" and InPlace(s.arrive))
+                    d = s.here or (arrived ~= nil and arrived[s.id] == true)
+                end
                 if ok and d ~= nil then
                     e.done, e.prog = d, prog
                     tracked = tracked + 1
@@ -600,7 +705,8 @@ function X.EvaluateNow(key)
         s.tracked = tracked
         s.own = tracked > 0 and all
         s.evidence = s.own and questDone and not s.skipped
-        s.ticked = ticks[s.index] == true
+        s.ticked = ticks[s.id] == true
+        s.travel = zoneOnly and tracked > 0
     end
     -- later quest progress proves the earlier steps; #completewith next
     -- travel steps end with the step after them
@@ -628,6 +734,19 @@ function X.EvaluateNow(key)
             end
         end
     end
+    -- Latch a travel step the first time you stand there with everything
+    -- before it done: only then is it the step you were on, and not some
+    -- later "go back to Ironforge" that happens to match where you are.
+    local frontier = true
+    for _, s in ipairs(steps) do
+        if s.state ~= "skipped" then
+            if s.travel and s.here and frontier and not (arrived and arrived[s.id]) then
+                arrived = arrived or Arrived(key, true)
+                if arrived then arrived[s.id] = true end
+            end
+            if not s.done then frontier = false end
+        end
+    end
     -- a travel step that runs alongside the next one shows with it
     if cur and steps[cur].completewith then
         for j = cur + 1, n do
@@ -639,15 +758,29 @@ end
 
 --- Tick the current step by hand (talk-to and kill steps have nothing to
 --- read), or untick the last ticked one.
+--- `index` is the step's number as shown (step.index); it is stored under
+--- the step's id so it stays on the same step when the guide changes length.
 function X.Tick(key, index, on)
     cache[key] = nil
     local t = Ticks(key)
-    t[index] = on and true or nil
+    local steps = X.Steps(key)
+    local s = steps and steps[index]
+    if not s then return end
+    MigrateTicks(t, steps)
+    t[s.id] = on and true or nil
+    -- unticking a travel step by hand also forgets that you were there
+    if not on then
+        local a = Arrived(key)
+        if a then a[s.id] = nil end
+    end
 end
 
+--- Forgets the hand ticks and travel latches of a guide.
 function X.ResetTicks(key)
     cache[key] = nil
-    if ns.cdb and ns.cdb.rxp and ns.cdb.rxp.ticks then ns.cdb.rxp.ticks[key] = nil end
+    local r = ns.cdb and ns.cdb.rxp
+    if r and r.ticks then r.ticks[key] = nil end
+    if r and r.arrived then r.arrived[key] = nil end
 end
 
 -------------------------------------------------------------------------------
@@ -678,10 +811,50 @@ local function MapName(id)
     return ok and info and info.name or nil
 end
 
+-- The waypoint on the map right now: map id, x, y (0..1), or nil when there
+-- is none. `false` when the client cannot say.
+local function CurrentWaypoint()
+    if not (C_Map and C_Map.HasUserWaypoint and C_Map.GetUserWaypoint) then return false end
+    local ok, has = pcall(C_Map.HasUserWaypoint)
+    if not ok then return false end
+    if not ns.Plain(has) then return nil end
+    local ok2, wp = pcall(C_Map.GetUserWaypoint)
+    if not ok2 or type(wp) ~= "table" then return false end
+    local pos = wp.position
+    local x, y
+    if type(pos) == "table" then
+        if type(pos.GetXY) == "function" then
+            local ok3, px, py = pcall(pos.GetXY, pos)
+            if ok3 then x, y = px, py end
+        else
+            x, y = pos.x, pos.y
+        end
+    end
+    return ns.Plain(wp.uiMapID), ns.Plain(x), ns.Plain(y)
+end
+
+-- Is the waypoint on the map the one we put there last? The last pin is kept
+-- with the character, so a /reload does not make our own pin look foreign.
+local function WaypointIsOurs()
+    local map, x, y = CurrentWaypoint()
+    if map == nil then return true end           -- nothing there: free to set
+    if map == false then return false end         -- cannot tell: leave it alone
+    local last = ns.cdb and ns.cdb.rxp and ns.cdb.rxp.pin
+    if type(last) ~= "table" or type(x) ~= "number" or type(y) ~= "number" then return false end
+    return last.map == map and math.abs((last.x or -1) - x) < 0.003 and math.abs((last.y or -1) - y) < 0.003
+end
+X.WaypointIsOurs = WaypointIsOurs
+
 --- Puts a map pin on a step's first location. Returns true when placed.
-function X.Pin(step, quiet)
+--- `auto` = the planner moving the pin by itself on a new step: it then
+--- never replaces a waypoint you (or another addon) set. A click always pins.
+function X.Pin(step, quiet, auto)
     local p = step and step.pins and step.pins[1]
     if not p then return false end
+    if auto and not WaypointIsOurs() then
+        ns:Diag("rxp.pin", "left alone: the waypoint on the map is not ours")
+        return false
+    end
     local map = p.map
     if not map or (p.zone and MapName(map) ~= p.zone) then map = ZoneMap(p.zone) or map end
     local placed = false
@@ -691,6 +864,16 @@ function X.Pin(step, quiet)
             C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(map, p.x / 100, p.y / 100))
             if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then C_SuperTrack.SetSuperTrackedUserWaypoint(true) end
         end)
+    end
+    if placed and ns.cdb then
+        -- read back what the client stored, so the comparison later is exact
+        local m, x, y = CurrentWaypoint()
+        ns.cdb.rxp = ns.cdb.rxp or {}
+        if m and type(x) == "number" and type(y) == "number" then
+            ns.cdb.rxp.pin = { map = m, x = x, y = y }
+        else
+            ns.cdb.rxp.pin = { map = map, x = p.x / 100, y = p.y / 100 }
+        end
     end
     ns:Diag("rxp.pin", ("%s map=%s %.1f,%.1f placed=%s"):format(tostring(p.zone), tostring(map), p.x, p.y, tostring(placed)))
     if not quiet then

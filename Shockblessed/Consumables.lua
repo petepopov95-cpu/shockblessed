@@ -209,6 +209,7 @@ end
 -------------------------------------------------------------------------------
 local auraToSlot = {}      -- spellID or aura name -> slotKey
 local requested = {}
+local mapStale = false     -- item data arrived: rebuild the map at the next refresh
 
 local function BuildAuraMap()
     wipe(auraToSlot)
@@ -329,6 +330,10 @@ local lastAuras = {}
 
 function C:Refresh()
     local inCombat = InCombatLockdown()
+    if mapStale then
+        mapStale = false
+        pcall(BuildAuraMap)
+    end
     if not inCombat then
         local ok, changed = pcall(LearnIds)
         if ok and changed then BuildAuraMap() end
@@ -424,8 +429,10 @@ ns:RegisterModule("consumables", {
         BuildAuraMap()
     end,
     events = {
-        PLAYER_ENTERING_WORLD = function() BuildAuraMap(); Soon() end,
-        GET_ITEM_INFO_RECEIVED = function() BuildAuraMap(); Soon() end,
+        PLAYER_ENTERING_WORLD = function() mapStale = true; Soon() end,
+        -- arrives in bursts of a hundred (auction house, first login): the
+        -- map is rebuilt once, inside the one delayed refresh
+        GET_ITEM_INFO_RECEIVED = function() mapStale = true; Soon() end,
         BAG_UPDATE_DELAYED = Soon,
         BAG_UPDATE_COOLDOWN = Soon,
         UNIT_INVENTORY_CHANGED = function(_, unit) if unit == "player" then Soon() end end,

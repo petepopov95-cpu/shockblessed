@@ -12,7 +12,9 @@
 --   T.Panel / T.Card     sunken panel, card with a heading
 --   T.Button             primary / secondary / ghost buttons
 --   T.Icon               item or spell icon in a thin frame
---   T.Tip                a simple tooltip on hover
+--   T.Tip / T.TipAt      a simple tooltip on hover, and where tooltips open
+--   T.STRATA / T.Strata  which layer each kind of frame draws on
+--   T.TIERS              the four stat tier colours (never follow the accent)
 --   T.Bar                a value bar with an optional cap marker
 --   T.Check, T.Choice, T.Stepper, T.Swatches   settings controls bound to get/set
 --   T.ApplyAccent        the colour of everything you can click (ui.accent)
@@ -39,11 +41,11 @@ local C = {
     heading = { 1, 0.82, 0 },
     text    = { 0.925, 0.890, 0.812 },
     text2   = { 0.663, 0.624, 0.545 },
-    text3   = { 0.46, 0.44, 0.39 },
+    text3   = { 0.60, 0.57, 0.50 },      -- decoration only: content uses text2
     good    = { 0.36, 0.77, 0.43 },
     warn    = { 0.91, 0.64, 0.23 },
     bad     = { 0.90, 0.38, 0.35 },
-    -- the warm "Claude" set used by the Gold page: warm dark surfaces,
+    -- the warm set used by the Gold page: warm dark surfaces,
     -- cream text, one terracotta accent
     warm    = { 0.118, 0.106, 0.098 },
     warm2   = { 0.165, 0.149, 0.137 },
@@ -75,10 +77,44 @@ T.GRADE = {
     X = { 0.40, 0.40, 0.40 },
 }
 
+-- The same letters as text: the true purple and blue are too dark to read on
+-- a dark card, so words use a lighter shade. Icon borders keep T.GRADE.
+T.GRADE_TEXT = {
+    S = { 1.00, 0.55, 0.10 },
+    A = { 0.78, 0.50, 1.00 },
+    B = { 0.35, 0.65, 1.00 },
+    C = { 0.70, 0.70, 0.70 },
+    X = { 0.52, 0.52, 0.52 },
+}
+
+-- Stat tiers: normal, high gear, + buffs, + procs. Fixed colours of their
+-- own, so the button colour you pick never changes what a number means.
+T.TIERS = {
+    { 0.663, 0.624, 0.545 },
+    { 0.45, 0.70, 0.95 },
+    { 0.81, 0.65, 0.36 },
+    { 1.00, 0.50, 0.00 },
+}
+
+-- One rule for what draws over what, written once:
+--   hud     things that stay on screen while you play (buttons, pop-outs)
+--   window  the main window and toasts
+--   flyout  short-lived panels: the ring, lists, the move banner
+--   menu    a list opened from the window; always on top of it
+T.STRATA = { hud = "MEDIUM", window = "HIGH", flyout = "DIALOG", menu = "FULLSCREEN_DIALOG" }
+function T.Strata(frame, kind)
+    frame:SetFrameStrata(T.STRATA[kind] or T.STRATA.hud)
+    return frame
+end
+
 local function hex(c) return ("ff%02x%02x%02x"):format(c[1] * 255, c[2] * 255, c[3] * 255) end
 function T.Hex(key, s)
-    local c = C[key] or T.GRADE[key] or C.text
+    local c = C[key] or T.GRADE_TEXT[key] or C.text
     return "|c" .. hex(c) .. tostring(s) .. "|r"
+end
+-- the same for a colour that has no name: T.HexOf({ r, g, b }, text)
+function T.HexOf(c, s)
+    return "|c" .. hex(c or C.text) .. tostring(s) .. "|r"
 end
 
 -------------------------------------------------------------------------------
@@ -90,13 +126,13 @@ local SPECS = {
     display = { DISPLAY, 24, "heading" },
     title   = { DISPLAY, 19, "heading" },
     card    = { DISPLAY, 16, "heading" },
-    nav     = { nil, 13, "text" },
-    name    = { nil, 13, "text" },
-    body    = { nil, 12, "text" },
-    meta    = { nil, 11, "text2" },
-    small   = { nil, 10, "text3" },
+    nav     = { nil, 14, "text" },
+    name    = { nil, 14, "text" },
+    body    = { nil, 13, "text" },
+    meta    = { nil, 12, "text2" },
+    small   = { nil, 11, "text2" },
     button  = { nil, 12, "tealL" },
-    number  = { nil, 13, "text" },
+    number  = { nil, 14, "text" },
     big     = { nil, 22, "text" },
 }
 local fonts = {}
@@ -174,7 +210,7 @@ end
 
 -------------------------------------------------------------------------------
 -- Art: our own textures in Media\ (drawn by research/art/make_textures.py, or
--- supplied by Kaladin). Every image layer sits ABOVE a flat colour layer, so a
+-- supplied by the author). Every image layer sits ABOVE a flat colour layer, so a
 -- missing file only means the flat look of before.
 -------------------------------------------------------------------------------
 local MEDIA = "Interface\\AddOns\\Shockblessed\\Media\\"
@@ -182,7 +218,7 @@ T.MEDIA = MEDIA
 -- true only for files that really ship in Media\ (sb_<key>.tga)
 T.ART = {
     paper = true, rays = true, vignette = true, glow = true, card = true,
-    -- Kaladin's art (converted by convert_art.py)
+    -- the author's art (research/art/petar, converted by convert_art.py)
     frame = true, divider = true, icon = true, logo = true, bg = true, panel = true,
     preset_raid = true, preset_dungeon = true,
     hero_overview = true, hero_alt = true, hero_activities = true, hero_gear = true, hero_trinkets = true,
@@ -412,8 +448,8 @@ function T.Hero(parent, key, height, title, sub)
     f.title:SetText(title or "")
     f.sub = T.Text(top, "body")
     f.sub:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 1, -7)
-    f.sub:SetPoint("RIGHT", -18, 0)
-    f.sub:SetWordWrap(false)
+    f.sub:SetWidth(math.max(120, f:GetWidth() - x - 24))
+    f.sub:SetWordWrap(true)
     f.sub:SetText(sub or "")
     f.top = top
     return f
@@ -461,7 +497,8 @@ function T.Card(parent, title, meta)
     f.title:SetPoint("TOPLEFT", 12, -10)
     f.title:SetText(title or "")
     f.meta = T.Text(f, "meta")
-    f.meta:SetPoint("TOPRIGHT", -12, -12)
+    f.meta:SetPoint("TOPRIGHT", -12, -13)
+    f.meta:SetPoint("TOPLEFT", f.title, "TOPRIGHT", 10, -3)      -- never over the title
     f.meta:SetJustifyH("RIGHT")
     f.meta:SetText(meta or "")
     local rule = T.Divider(f, C.bronze, 0.9, 16)
@@ -526,6 +563,12 @@ function T.Button(parent, text, style, width, onClick, height)
             self.label:SetTextColor(s.text[1], s.text[2], s.text[3])
         end
     end
+    -- dimmed = cannot be used right now. It still takes the mouse, so its
+    -- tooltip can say why; the click handler asks b.dimmed.
+    function b:SetDimmed(on)
+        self.dimmed = on and true or false
+        self:SetAlpha(on and 0.4 or 1)
+    end
     return b
 end
 
@@ -547,12 +590,60 @@ function T.Icon(parent, size, icon)
     return f
 end
 
--- title and body may be functions, evaluated on hover
-function T.Tip(frame, title, body)
+-- Where a tooltip opens, so it does not cover what you are reading:
+--   "down"  under the thing (above it near the bottom of the screen): header
+--           controls, tiles, buttons
+--   "side"  outside the window, on the side the row is nearer to: list rows
+--           (beside the row when the window touches that edge of the screen)
+-- The window is the outermost frame the owner sits in.
+function T.TipAt(owner, where)
+    local tip = GameTooltip
+    local ok = pcall(function()
+        tip:SetOwner(owner, "ANCHOR_NONE")
+        tip:ClearAllPoints()
+        local ui = UIParent:GetEffectiveScale() or 1
+        if where == "side" then
+            local win = owner
+            for _ = 1, 30 do
+                local p = win:GetParent()
+                if not p or p == UIParent then break end
+                win = p
+            end
+            local ws, os = (win:GetEffectiveScale() or 1) / ui, (owner:GetEffectiveScale() or 1) / ui
+            local left, right = (win:GetLeft() or 0) * ws, (win:GetRight() or 0) * ws
+            local top = (owner:GetTop() or 0) * os
+            local mid = ((owner:GetLeft() or 0) + (owner:GetRight() or 0)) / 2 * os
+            local screen = UIParent:GetWidth() or 1280
+            local ROOM = 300          -- a tooltip is about this wide
+            local toRight = mid >= (left + right) / 2
+            if toRight and screen - right >= ROOM then
+                tip:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", right + 6, top)
+            elseif not toRight and left >= ROOM then
+                tip:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", left - 6, top)
+            elseif toRight then
+                -- the window touches that edge of the screen: beside the row, inside
+                tip:SetPoint("TOPRIGHT", owner, "TOPLEFT", -6, 0)
+            else
+                tip:SetPoint("TOPLEFT", owner, "TOPRIGHT", 6, 0)
+            end
+        elseif ((owner:GetBottom() or 400) * (owner:GetEffectiveScale() or 1) / ui) < 180 then
+            tip:SetPoint("BOTTOM", owner, "TOP", 0, 6)
+        else
+            tip:SetPoint("TOP", owner, "BOTTOM", 0, -6)
+        end
+    end)
+    if not ok then GameTooltip:SetOwner(owner, "ANCHOR_RIGHT") end
+    return tip
+end
+
+-- title and body may be functions, evaluated on hover. where: see T.TipAt
+-- ("down" when left out).
+function T.Tip(frame, title, body, where)
     frame:HookScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         local t = type(title) == "function" and title(self) or title
         local b = type(body) == "function" and body(self) or body
+        if (not t or t == "") and (not b or b == "") then return end
+        T.TipAt(self, where or "down")
         GameTooltip:SetText(t or "", C.heading[1], C.heading[2], C.heading[3])
         if b and b ~= "" then GameTooltip:AddLine(b, C.text[1], C.text[2], C.text[3], true) end
         GameTooltip:Show()
@@ -628,50 +719,68 @@ function T.Check(parent, label, get, set, tip)
         set(not get())
         self:Refresh()
     end)
-    if tip then T.Tip(b, label, tip) end
+    if tip then T.Tip(b, label, tip, "side") end
     b:Refresh()
     return b
 end
 
+-- Choice, Stepper and Swatches start their controls at the same x, so a
+-- card of them reads as one column.
+T.LABEL_W = 150
+
 -- options = { { value = "...", text = "..." }, ... }
-function T.Choice(parent, label, options, get, set, tip)
+-- room: the width there is. When label and buttons do not fit on one line,
+-- the buttons go on a second line under the label.
+function T.Choice(parent, label, options, get, set, tip, room)
     local f = CreateFrame("Frame", nil, parent)
-    f:SetHeight(24)
     f.label = T.Text(f, "body")
-    f.label:SetPoint("LEFT", 0, 0)
     f.label:SetText(label)
     f.buttons = {}
-    local prev
+    local prev, total = nil, 0
     for i, o in ipairs(options) do
         local b = T.Button(f, o.text, "secondary", nil, function()
             set(o.value)
             f:Refresh()
         end, 22)
         b.value = o.value
-        if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0)
-        else b:SetPoint("LEFT", f.label, "RIGHT", 12, 0) end
+        if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) end
+        total = total + b:GetWidth() + (prev and 4 or 0)
         prev = b
         f.buttons[i] = b
     end
-    f:SetWidth(400)
+    local labelW = math.max(T.LABEL_W, math.ceil((f.label:GetStringWidth() or 0) + 12))
+    local first = f.buttons[1]
+    if room and labelW + total > room then
+        f:SetHeight(48)
+        f.label:SetPoint("TOPLEFT", 0, -3)
+        if first then first:SetPoint("TOPLEFT", 0, -24) end
+    else
+        f:SetHeight(24)
+        f.label:SetPoint("LEFT", 0, 0)
+        if first then first:SetPoint("LEFT", labelW, 0) end
+    end
+    f:SetWidth(room or 400)
     function f:Refresh()
         local v = get()
         for _, b in ipairs(self.buttons) do b:SetSelected(b.value == v) end
     end
-    if tip then T.Tip(f, label, tip) end
+    if tip then T.Tip(f, label, tip, "side") end
     f:EnableMouse(true)
     f:Refresh()
     return f
 end
 
+-- A number with - and +. The buttons dim at the ends of the range, repeat
+-- while held, and the mouse wheel over them steps too.
 function T.Stepper(parent, label, get, set, lo, hi, step, fmt)
     local f = CreateFrame("Frame", nil, parent)
     f:SetSize(400, 24)
     f.label = T.Text(f, "body")
     f.label:SetPoint("LEFT", 0, 0)
+    f.label:SetWidth(T.LABEL_W - 6)
     f.label:SetText(label)
     local minus = T.Button(f, "-", "secondary", 22, nil, 22)
-    minus:SetPoint("LEFT", f.label, "RIGHT", 12, 0)
+    minus:SetPoint("LEFT", T.LABEL_W, 0)
     f.value = T.Text(f, "number")
     f.value:SetWidth(54)
     f.value:SetJustifyH("CENTER")
@@ -682,11 +791,278 @@ function T.Stepper(parent, label, get, set, lo, hi, step, fmt)
     function f:Refresh()
         local v = get() or lo
         self.value:SetText(fmt and fmt(v) or tostring(v))
+        minus:SetDimmed(v <= lo + step / 1000)
+        plus:SetDimmed(v >= hi - step / 1000)
     end
-    minus:SetScript("OnClick", function() set(math.max(lo, round((get() or lo) - step))); f:Refresh() end)
-    plus:SetScript("OnClick", function() set(math.min(hi, round((get() or lo) + step))); f:Refresh() end)
+    local function Step(dir)
+        local v = get() or lo
+        local to = math.max(lo, math.min(hi, round(v + dir * step)))
+        if to == v then return false end
+        set(to)
+        f:Refresh()
+        return true
+    end
+    -- one step on the press, then again and again while the button is held
+    local function Hold(b, dir)
+        b:SetScript("OnMouseDown", function(self, button)
+            if button ~= "LeftButton" or self.dimmed then return end
+            Step(dir)
+            local wait = 0.45
+            self:SetScript("OnUpdate", function(me, el)
+                wait = wait - el
+                if wait > 0 then return end
+                wait = 0.09
+                if not Step(dir) then me:SetScript("OnUpdate", nil) end
+            end)
+        end)
+        local function Stop(self) self:SetScript("OnUpdate", nil) end
+        b:SetScript("OnMouseUp", Stop)
+        b:SetScript("OnHide", Stop)
+    end
+    Hold(minus, -1)
+    Hold(plus, 1)
+    -- the wheel counts only over the - value + group, so that scrolling the
+    -- page past a row changes nothing
+    local wheel = CreateFrame("Frame", nil, f)
+    wheel:SetPoint("TOPLEFT", minus, "TOPLEFT")
+    wheel:SetPoint("BOTTOMRIGHT", plus, "BOTTOMRIGHT")
+    wheel:SetFrameLevel(f:GetFrameLevel())
+    wheel:EnableMouseWheel(true)
+    wheel:SetScript("OnMouseWheel", function(_, delta) Step(delta > 0 and 1 or -1) end)
     f:Refresh()
     return f
+end
+
+-- A line to type in. onEnter(text) runs on Enter.
+function T.Edit(parent, width, text, onEnter, number)
+    local e = CreateFrame("EditBox", nil, parent)
+    e:SetSize(width, 26)
+    T.Fill(e, C.sunken, 1)
+    local edge = T.Border(e, C.bronze, 0.9)
+    e:SetFontObject(T.Font("body"))
+    e:SetAutoFocus(false)
+    e:SetTextInsets(8, 8, 0, 0)
+    e:SetMaxLetters(number and 6 or 60)
+    if number then e:SetNumeric(true) end
+    e:SetText(text or "")
+    e:SetCursorPosition(0)
+    e:SetScript("OnEditFocusGained", function() edge:SetColor(C.teal, 1) end)
+    e:SetScript("OnEditFocusLost", function() edge:SetColor(C.bronze, 0.9) end)
+    e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    e:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+        if onEnter then onEnter(self:GetText()) end
+    end)
+    return e
+end
+
+-- One list to choose from, opened under (or above) the thing you clicked. It
+-- belongs to `window`, so the scroll area does not cut it off; a click
+-- anywhere else closes it, and so does Escape (out of combat).
+-- options = { { icon, text, right, sub, on, pick = function }, ... }, or a
+-- function that returns such a list. Two more fields make a list of switches:
+--   tick = true / false   a tick box in place of the icon
+--   keep = true           the list stays open after the click, repainted
+local menu
+function T.CloseMenu() if menu then menu.catch:Hide() end end
+function T.MenuOpen() return menu ~= nil and menu.catch:IsShown() end
+
+-- Escape closes the open list and nothing else. The game only lets a frame
+-- hold a key back outside combat, so in a fight the list leaves the keyboard
+-- alone and Escape closes the window as before.
+local function MenuKeys(catch)
+    if InCombatLockdown() or not catch.SetPropagateKeyboardInput then
+        pcall(catch.EnableKeyboard, catch, false)
+        return
+    end
+    if not pcall(catch.SetPropagateKeyboardInput, catch, true) then return end
+    catch:SetScript("OnKeyDown", function(self, key)
+        if InCombatLockdown() then return end
+        if key == "ESCAPE" then
+            pcall(self.SetPropagateKeyboardInput, self, false)
+            self:Hide()
+        else
+            pcall(self.SetPropagateKeyboardInput, self, true)
+        end
+    end)
+    pcall(catch.EnableKeyboard, catch, true)
+end
+
+function T.Menu(window, anchor, title, options, width)
+    width = width or 330
+    local list = type(options) == "function" and options() or options
+    if not menu then
+        local catch = CreateFrame("Button", nil, window)
+        catch:SetAllPoints(window)
+        T.Strata(catch, "menu")
+        catch:RegisterForClicks("AnyUp")
+        catch:EnableMouseWheel(true)
+        catch:SetScript("OnMouseWheel", function(self) self:Hide() end)
+        catch:SetScript("OnClick", function(self) self:Hide() end)
+        catch:SetScript("OnHide", function(self) self:Hide() end)       -- also when the window closes
+        -- a fight starting with the list open: give the keyboard back at once
+        catch:SetScript("OnEvent", function(self) pcall(self.EnableKeyboard, self, false) end)
+        pcall(catch.RegisterEvent, catch, "PLAYER_REGEN_DISABLED")
+        menu = CreateFrame("Frame", nil, catch)
+        menu.catch, menu.rows = catch, {}
+        menu:EnableMouse(true)
+        menu:SetClampedToScreen(true)
+        T.Fill(menu, C.ink, 0.98, "BACKGROUND", -2)
+        T.Border(menu, C.bronze, 1)
+        menu.title = T.Text(menu, "small")
+        menu.title:SetPoint("TOPLEFT", 10, -8)
+    end
+    menu.title:SetText((title or ""):upper())
+    menu:SetWidth(width)
+    local y = -26
+    for i, o in ipairs(list) do
+        local r = menu.rows[i]
+        if not r then
+            r = CreateFrame("Button", nil, menu)
+            r.mark = T.Fill(r, C.teal, 0.22, "BACKGROUND")
+            local hl = r:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            hl:SetColorTexture(C.goldL[1], C.goldL[2], C.goldL[3], 0.10)
+            r.icon = T.Icon(r, 28)
+            r.icon:SetPoint("TOPLEFT", 5, -4)
+            r.box = CreateFrame("Frame", nil, r)
+            r.box:SetSize(16, 16)
+            r.box:SetPoint("TOPLEFT", 11, -10)
+            T.Fill(r.box, C.sunken, 1)
+            T.Border(r.box, C.bronze, 0.9)
+            r.tick = r.box:CreateTexture(nil, "ARTWORK")
+            r.tick:SetPoint("TOPLEFT", 3, -3)
+            r.tick:SetPoint("BOTTOMRIGHT", -3, 3)
+            r.right = T.Text(r, "meta")
+            r.right:SetPoint("TOPRIGHT", -8, -6)
+            r.text = T.Text(r, "body")
+            r.text:SetPoint("TOPLEFT", 42, -5)
+            r.text:SetPoint("TOPRIGHT", r.right, "TOPLEFT", -8, 1)
+            r.sub = T.Text(r, "meta", "OVERLAY", true)
+            r.sub:SetPoint("TOPLEFT", 42, -22)
+            menu.rows[i] = r
+        end
+        local ticked = o.tick ~= nil
+        r.icon:SetShown(not ticked)
+        r.box:SetShown(ticked)
+        if ticked then
+            r.tick:SetColorTexture(C.teal[1], C.teal[2], C.teal[3], 1)
+            r.tick:SetShown(o.tick and true or false)
+        else
+            local icon = o.icon or "INV_Misc_QuestionMark"
+            r.icon:SetIcon(type(icon) == "string" and not icon:find("\\") and ("Interface\\Icons\\" .. icon) or icon)
+        end
+        r.text:SetText(o.text)
+        r.right:SetText(o.right or "")
+        r.sub:SetWidth(width - 60)
+        r.sub:SetText(o.sub or "")
+        r.mark:SetColorTexture(C.teal[1], C.teal[2], C.teal[3], 0.22)
+        r.mark:SetShown(o.on and true or false)
+        r.icon:SetEdge(o.on and C.teal or C.bronze, 1)
+        local h = math.max(36, 22 + ((o.sub and o.sub ~= "") and math.ceil(r.sub:GetStringHeight() or 13) or 0) + 6)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 5, y)
+        r:SetSize(width - 10, h)
+        r:SetScript("OnClick", function()
+            if o.keep then
+                o.pick()
+                T.Menu(window, anchor, title, options, width)
+            else
+                T.CloseMenu()
+                o.pick()
+            end
+        end)
+        r:Show()
+        y = y - h - 2
+    end
+    for i = #list + 1, #menu.rows do menu.rows[i]:Hide() end
+    menu:SetHeight(-y + 4)
+    -- under the line, or above it when there is no room below in the window
+    menu:ClearAllPoints()
+    local below = (anchor:GetBottom() or 0) - (window:GetBottom() or 0)
+    if below < -y + 12 and (window:GetTop() or 0) - (anchor:GetTop() or 0) > below then
+        menu:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 3)
+    else
+        menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -3)
+    end
+    menu.catch:Show()
+    MenuKeys(menu.catch)
+    return menu
+end
+
+-------------------------------------------------------------------------------
+-- The scrollbar of a page: a slim bronze thumb in a sunken track, no arrows.
+-- The bar comes from AceGUI's pool, which other addons can share, so
+-- UnskinScrollBar puts every part back when the page lets go of it.
+-------------------------------------------------------------------------------
+local function BarParts(bar)
+    local name = bar.GetName and bar:GetName()
+    local up = bar.ScrollUpButton or (name and _G[name .. "ScrollUpButton"])
+    local down = bar.ScrollDownButton or (name and _G[name .. "ScrollDownButton"])
+    local thumb = bar.GetThumbTexture and bar:GetThumbTexture() or bar.ThumbTexture
+    return up, down, thumb
+end
+
+function T.SkinScrollBar(bar)
+    if not bar or bar.sbSkin then return end
+    local ok, err = pcall(function()
+        local up, down, thumb = BarParts(bar)
+        local keep = { points = {} }
+        for i = 1, (bar:GetNumPoints() or 0) do keep.points[i] = { bar:GetPoint(i) } end
+        keep.width = bar:GetWidth()
+        if thumb then
+            keep.thumbTex, keep.thumbW, keep.thumbH = thumb:GetTexture(), thumb:GetWidth(), thumb:GetHeight()
+            keep.coords = { thumb:GetTexCoord() }
+        end
+        bar.sbSkin = keep
+        if up then keep.up = up:IsShown() up:Hide() end
+        if down then keep.down = down:IsShown() down:Hide() end
+        -- without the arrows the track can use the whole height
+        local parent = bar:GetParent()
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", parent, "TOPRIGHT", 8, -2)
+        bar:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 8, 2)
+        bar:SetWidth(8)
+        if thumb then
+            thumb:SetColorTexture(C.bronze[1], C.bronze[2], C.bronze[3], 0.95)
+            thumb:SetSize(6, 48)
+        end
+        if not bar.sbTrack then
+            bar.sbTrack = bar:CreateTexture(nil, "BACKGROUND", nil, 1)
+            bar.sbTrack:SetAllPoints()
+            bar.sbTrack:SetColorTexture(C.sunken[1], C.sunken[2], C.sunken[3], 0.9)
+            bar.sbEdge = bar:CreateTexture(nil, "BACKGROUND", nil, 2)
+            bar.sbEdge:SetPoint("TOPLEFT")
+            bar.sbEdge:SetPoint("BOTTOMLEFT")
+            bar.sbEdge:SetWidth(1)
+            bar.sbEdge:SetColorTexture(C.bronzeD[1], C.bronzeD[2], C.bronzeD[3], 0.9)
+        end
+        bar.sbTrack:Show()
+        bar.sbEdge:Show()
+    end)
+    if not ok and ns.Diag then ns:Diag("theme.scrollbar", tostring(err)) end
+end
+
+function T.UnskinScrollBar(bar)
+    local keep = bar and bar.sbSkin
+    if not keep then return end
+    bar.sbSkin = nil
+    pcall(function()
+        local up, down, thumb = BarParts(bar)
+        if up and keep.up then up:Show() end
+        if down and keep.down then down:Show() end
+        if bar.sbTrack then bar.sbTrack:Hide() bar.sbEdge:Hide() end
+        if thumb then
+            if keep.thumbTex then thumb:SetTexture(keep.thumbTex) end
+            if keep.coords and #keep.coords >= 4 then thumb:SetTexCoord(unpack(keep.coords)) end
+            if keep.thumbW and keep.thumbW > 0 then thumb:SetSize(keep.thumbW, keep.thumbH) end
+        end
+        if #keep.points > 0 then
+            bar:ClearAllPoints()
+            for _, p in ipairs(keep.points) do bar:SetPoint(unpack(p)) end
+        end
+        if keep.width and keep.width > 0 then bar:SetWidth(keep.width) end
+    end)
 end
 
 -- A row of colours to pick from. options = { { value = ..., color = {r,g,b},
@@ -703,13 +1079,13 @@ function T.Swatches(parent, label, options, get, set, free)
     f:SetSize(400, 24)
     f.label = T.Text(f, "body")
     f.label:SetPoint("LEFT", 0, 0)
-    f.label:SetWidth(122)
+    f.label:SetWidth(T.LABEL_W - 6)
     f.label:SetText(label)
     f.buttons = {}
     for i, o in ipairs(options) do
         local b = CreateFrame("Button", nil, f)
         b:SetSize(20, 20)
-        b:SetPoint("LEFT", 126 + (i - 1) * 24, 0)
+        b:SetPoint("LEFT", T.LABEL_W + (i - 1) * 24, 0)
         T.Fill(b, o.color, 1, "ARTWORK")
         b.edge = T.Border(b, C.bronzeD, 1, 1, "OVERLAY")
         b.pick = T.Border(b, { 1, 1, 1 }, 1, 2, "OVERLAY")
@@ -721,7 +1097,7 @@ function T.Swatches(parent, label, options, get, set, free)
     if free then
         local own = CreateFrame("Frame", nil, f)
         own:SetSize(20, 20)
-        own:SetPoint("LEFT", 126 + #options * 24, 0)
+        own:SetPoint("LEFT", T.LABEL_W + #options * 24, 0)
         own.tex = T.Fill(own, { 1, 1, 1 }, 1, "ARTWORK")
         T.Border(own, { 1, 1, 1 }, 1, 2, "OVERLAY")
         f.own = own

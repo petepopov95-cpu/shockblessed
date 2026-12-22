@@ -28,12 +28,34 @@ local ROW_H = 34      -- label, number and the bar with its threshold marks; no 
 local DIVINE_PRECISION = 8
 
 D.TIER_NAMES = { "Normal", "High gear", "+ Buffs", "+ Procs" }
-local TIER_COLORS = { C.text2, C.teal, C.gold, T.GRADE.S }
+-- fixed colours of their own (Theme.lua): the button colour you pick in the
+-- settings never changes what a tier looks like
+local TIER_COLORS = T.TIERS
+D.TIER_COLORS = TIER_COLORS
+
+-- The one place the hit numbers come from. Forever has a single hit stat:
+-- gear hit counts for swings and spells alike, and Divine Precision adds
+-- its own 8% to Holy spells only. Everything that shows hit (this column,
+-- the rail, Overview) asks here, so two pages can never disagree.
+--   gearHit    what to reach from gear: 8 for the raid preset, 5 for dungeons
+--   talentHit  Divine Precision, Holy spells only
+--   holyCap    the most Holy spell hit that counts
+--   text       one sentence that explains it
+function ns.Caps()
+    local raid = not (ns.cdb and ns.cdb.gearPreset == "dungeon")
+    local caps = { gearHit = raid and 8 or 5, talentHit = DIVINE_PRECISION, holyCap = 16, preset = raid and "raid" or "dungeon" }
+    if raid then
+        caps.text = "8% hit from gear is the goal. It caps melee and, with Divine Precision, gives Holy spells 16%, the most that counts."
+    else
+        caps.text = "5% hit from gear is the goal in dungeons. It covers your swings, and with Divine Precision your Holy spells never miss there."
+    end
+    return caps
+end
 
 D.STATS = {
-    { key = "sp", label = "Spell power (Holy)", tiers = { 250, 450, 700, 750 },
+    { key = "sp", label = "Spell power (Holy)", tiers = { 250, 450, 700, 750 }, alarm = true,
       tip = "Your first stat after hit. +Buffs: flask 150, elixirs 75, brilliant oil 36. +Procs: Hexcalibur, trinkets." },
-    { key = "hit", label = "Hit (gear)", tiers = { 5, 8, 8, 8 }, pct = true, cap = 8,
+    { key = "hit", label = "Hit (gear)", tiers = { 5, 8, 8, 8 }, pct = true, cap = 8, alarm = true,
       tip = "Forever has one hit stat. 8% caps melee against raid bosses. Divine Precision adds 8% for Holy spells, so 8% from gear also puts Holy at the 16% cap." },
     { key = "scrit", label = "Spell crit (Holy)", tiers = { 9, 16, 28, 33 }, pct = true,
       tip = "+Buffs: Moonkin, Rallying Cry, Songflower, Slip'kik, Elixir of Sages, wizard oil. +Procs: Weakness Analyzer." },
@@ -235,21 +257,24 @@ local function Row(parent, def, y, w)
     f.sub = T.Text(f, "small")
     f.sub:SetPoint("TOPLEFT", 0, -27)
     f.sub:SetPoint("RIGHT", 0, 0)
-    f.sub:Hide()            -- Kaladin, 21 Dec: only the thresholds, no "x short of" lines
+    f.sub:Hide()            -- the author, 21 Dec: only the thresholds, no "x short of" lines
     f.def = def
     f:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        T.TipAt(self, "side")           -- outside the window or the pop-out, never over the rows
         GameTooltip:SetText(def.label, C.heading[1], C.heading[2], C.heading[3])
         for i, name in ipairs(D.TIER_NAMES) do
             local c = TIER_COLORS[i]
             GameTooltip:AddDoubleLine(name, Fmt(def.tiers[i], def.pct), c[1], c[2], c[3], 1, 1, 1)
         end
         if def.key == "hit" then
-            local v = snap.hit
-            GameTooltip:AddLine(("Holy spells: %s of 16%% with Divine Precision"):format(v and Fmt(v + DIVINE_PRECISION, true) or "?"), 0.9, 0.9, 0.9, true)
+            local v, caps = snap.hit, ns.Caps()
+            GameTooltip:AddLine(("Holy spells: %s of %d%% with Divine Precision"):format(
+                v and Fmt(math.min(caps.holyCap, v + caps.talentHit), true) or "?", caps.holyCap), 0.9, 0.9, 0.9, true)
+            GameTooltip:AddLine(caps.text, C.text[1], C.text[2], C.text[3], true)
+        elseif def.tip then
+            GameTooltip:AddLine(def.tip, C.text[1], C.text[2], C.text[3], true)
         end
-        if def.tip then GameTooltip:AddLine(def.tip, C.text[1], C.text[2], C.text[3], true) end
-        GameTooltip:AddLine("Tier numbers are estimates for a level-60 Shockadin.", C.text3[1], C.text3[2], C.text3[3], true)
+        GameTooltip:AddLine("Tier numbers are estimates for a level-60 Shockadin.", C.text2[1], C.text2[2], C.text2[3], true)
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -296,10 +321,15 @@ local function PaintRow(f, v, target, stale, secret)
         return
     end
     local r = Reached(v, tiers)
-    local col = r > 0 and TIER_COLORS[r] or C.bad
+    -- Below the first tier: red only where it matters to a Shockadin (hit and
+    -- spell power). Armor, stamina and the rest are grey, not an alarm.
+    local col = r > 0 and TIER_COLORS[r] or (def.alarm and C.bad or C.text3)
     if stale then col = C.text3 end
     local text = Fmt(v, def.pct)
-    if def.key == "hit" then text = text .. T.Hex("text3", "  / Holy " .. Fmt(v + DIVINE_PRECISION, true)) end
+    if def.key == "hit" then
+        local caps = ns.Caps()
+        text = text .. T.Hex("text2", "  / Holy " .. Fmt(math.min(caps.holyCap, v + caps.talentHit), true))
+    end
     f.value:SetText(text)
     f.value:SetTextColor(col[1], col[2], col[3])
     f.bar:Set(v, max, nil, col)
@@ -326,25 +356,35 @@ local function Fill(f, top)
         f.rows[#f.rows + 1] = Row(f, def, y, D.WIDTH - 20)
         y = y - ROW_H
     end
-    local acc = 0
-    f:SetScript("OnUpdate", function(_, el)
-        acc = acc + el
-        if acc < 0.5 then return end
-        acc = 0
-        D.Paint()
-    end)
     D.frames[#D.frames + 1] = f
+    D.Beat()
     return y
 end
 
 -------------------------------------------------------------------------------
 -- The pop-out: the same rows in a small window of their own that you can
--- drag anywhere (under the objectives, say) and keep open while you play.
+-- place anywhere in move mode (/sb move) and keep on screen while you play.
 -------------------------------------------------------------------------------
 local function FloatDB()
     local t = ns.UI.Get("statFloat")
     if type(t) ~= "table" then t = {} ns.UI.Set("statFloat", t) end
     return t
+end
+
+-- The pop-out and the window's column are the same list, so only one of them
+-- shows: while the window shows its column the pop-out steps aside, and it
+-- comes back when the window closes. The saved choice (statFloat.shown) is
+-- never changed by this.
+function D.Sync()
+    if not ns.db then return end
+    local db = FloatDB()
+    local docked = D.frame ~= nil and D.frame:IsVisible()
+    if db.shown and not docked then
+        if not (D.float and D.float:IsShown()) then D.Float(true) end
+    elseif D.float and D.float:IsShown() then
+        D.float:Hide()
+    end
+    if D.pop then D.pop:SetText(db.shown and "Dock" or "Pop out") end
 end
 
 local function ActivityLine()
@@ -369,11 +409,12 @@ function D.Float(show)
     db.shown = show and true or nil
     if not show then
         if D.float then D.float:Hide() end
+        if D.pop then D.pop:SetText("Pop out") end
         return false
     end
     if not D.float then
         local f = CreateFrame("Frame", "ShockblessedStats", UIParent)
-        f:SetFrameStrata("MEDIUM")
+        T.Strata(f, "hud")
         f:SetClampedToScreen(true)
         f:SetMovable(true)
         f:EnableMouse(true)
@@ -385,7 +426,7 @@ function D.Float(show)
             local point, _, rel, x, y = self:GetPoint()
             d.point, d.rel, d.x, d.y = point, rel, x, y
         end)
-        T.FloatFrame(f, 0.35, 0.4)        -- Kaladin: 40% see-through
+        T.FloatFrame(f, 0.35, 0.4)        -- the author: 40% see-through
         f.title = T.Text(f, "card")
         f.title:SetPoint("TOPLEFT", 10, -8)
         f.title:SetText("Live character")
@@ -427,6 +468,12 @@ function D.Float(show)
     f:SetScale(db.scale or 1)
     f:ClearAllPoints()
     f:SetPoint(db.point or "RIGHT", UIParent, db.rel or db.point or "RIGHT", db.x or -40, db.y or 0)
+    if D.pop then D.pop:SetText("Dock") end
+    -- the window is showing the same list right now: wait until it closes
+    if D.frame and D.frame:IsVisible() then
+        f:Hide()
+        return true, "docked"
+    end
     f:Show()
     buffs = D.Buffs()
     D.Paint()
@@ -453,21 +500,32 @@ function D.Create(parent)
     f.ctx:SetWidth(D.WIDTH - 20)
     f.legend = T.Text(f, "small")
     f.legend:SetPoint("TOPLEFT", 10, -62)
+    -- each tier's name in its own colour (the marks on the bars use the
+    -- same four); kept short so it fits the column at the larger type size
     local parts = {}
     for i, n in ipairs(D.TIER_NAMES) do
-        local c = TIER_COLORS[i]
-        parts[#parts + 1] = ("|cff%02x%02x%02x|||r %s"):format(c[1] * 255, c[2] * 255, c[3] * 255, n)
+        parts[#parts + 1] = T.HexOf(TIER_COLORS[i], (n:gsub("^%+ ", "+")))
     end
-    f.legend:SetText(table.concat(parts, "  "))
+    f.legend:SetText(table.concat(parts, "   "))
 
     local pop = T.Button(f, "Pop out", "ghost", 62, function()
-        D.Float()
+        local on = D.Float()
+        if ns.Guide and ns.Guide.Status then
+            ns.Guide:Status(on and "Stats popped out: they stay on screen when you close this window."
+                or "Stats docked: they show in this window only.")
+        end
     end, 20)
     pop:SetPoint("TOPRIGHT", -6, -8)
-    T.Tip(pop, "Pop out", "Opens these stats in a small window of their own that you can drag anywhere and keep open while you play. /sb stats does the same.")
+    T.Tip(pop, function() return FloatDB().shown and "Dock" or "Pop out" end, function()
+        if FloatDB().shown then return "The stats are popped out: they stay on screen in a small window of their own when this window is closed. Click to keep them in this window only." end
+        return "Keeps these stats on screen in a small window of their own when this window is closed. Move it with Move buttons (/sb move). /sb stats does the same."
+    end)
+    D.pop = pop
     Fill(f, -80)
-    f:SetScript("OnShow", function() buffs = D.Buffs() D.Paint() end)
+    f:SetScript("OnShow", function() buffs = D.Buffs() D.Paint() D.Sync() end)
+    f:SetScript("OnHide", function() D.Sync() end)
     D.frame = f
+    D.Sync()
     return f
 end
 
@@ -496,13 +554,13 @@ function D.Paint()
     local target = buffed and 3 or 2
     local ctx
     if combat and (hidden > 0 or shownSecret > 0) then
-        ctx = T.Hex("good", ("In combat: %d live"):format(n + shownSecret)) .. (hidden > 0 and T.Hex("text3", (", %d grey from before the pull."):format(hidden)) or ".")
+        ctx = T.Hex("good", ("In combat: %d live"):format(n + shownSecret)) .. (hidden > 0 and T.Hex("text2", (", %d grey from before the pull."):format(hidden)) or ".")
     elseif combat then
         ctx = T.Hex("good", "In combat, live: trinket and weapon procs show here.")
     elseif buffed then
-        ctx = ("%d raid buffs on you: compared with %s."):format(#buffs, T.Hex("gold", "+ Buffs"))
+        ctx = ("%d raid buffs on: aim for %s"):format(#buffs, T.HexOf(TIER_COLORS[3], "+ Buffs"))
     else
-        ctx = ("%s: compared with %s."):format(#buffs == 1 and "One buff" or "Unbuffed", T.Hex("teal", "High gear"))
+        ctx = ("%s: aim for %s"):format(#buffs == 1 and "One buff" or "Unbuffed", T.HexOf(TIER_COLORS[2], "High gear"))
     end
     for _, f in ipairs(D.frames) do
         if f:IsVisible() then
@@ -514,7 +572,7 @@ function D.Paint()
             end
             if f.actTitle then
                 local title, step = ActivityLine()
-                f.actTitle:SetText(title and T.Hex("gold", title) or T.Hex("text3", "No activity picked"))
+                f.actTitle:SetText(title and T.Hex("gold", title) or T.Hex("text2", "No activity picked"))
                 f.actStep:SetText(step or "")
             end
             if f.fight then f.fight:SetText(D.FightLine and D.FightLine() or "") end
@@ -522,13 +580,25 @@ function D.Paint()
     end
 end
 
--- events only mark the column dirty; one repaint follows
-local queued
-local function Dirty()
-    if queued or #D.frames == 0 then return end
-    queued = true
-    C_Timer.After(0.2, function()
-        queued = false
+-- Events only mark the column dirty; one repaint follows 0.2 s later. A slow
+-- heartbeat repaints anyway (every 3 s, every second in a fight), because
+-- this client lacks some of the stat events and hides changes in combat.
+-- One timer for the column and the pop-out together, and it stands still
+-- while neither is on screen.
+local dirty, beat
+local function Dirty() dirty = true end
+function D.Beat()
+    if beat then return end
+    beat = CreateFrame("Frame")
+    local acc = 0
+    beat:SetScript("OnUpdate", function(_, el)
+        acc = acc + el
+        if dirty then
+            if acc < 0.2 then return end
+        elseif acc < (InCombatLockdown() and 1 or 3) then
+            return
+        end
+        acc, dirty = 0, false
         D.Paint()
     end)
 end
@@ -545,96 +615,13 @@ events.UNIT_AURA = function(_, unit)
     Dirty()
 end
 -------------------------------------------------------------------------------
--- Fight report: what one fight cost and did, said once when it ends.
--- Length and mana are our own before/after reads. Damage comes from the
--- game's own meter when this client has one (C_DamageMeter); nothing is
--- counted by us, because the combat log is closed to addons.
+-- Fight report: it lives in Fights.lua now (recorder, "against usual", chat
+-- line, /sb fight). This file only shows its one-line form in the pop-out.
 -------------------------------------------------------------------------------
-local function FightDB()
-    ns.cdb.fights = ns.cdb.fights or { list = {} }
-    ns.cdb.fights.list = ns.cdb.fights.list or {}
-    return ns.cdb.fights
-end
-
-local function Clock(sec)
-    return ("%d:%02d"):format(math.floor(sec / 60), math.floor(sec % 60))
-end
-
--- the player's own row in the game's damage meter for the fight just ended
-local function MeterRead()
-    local M = rawget(_G, "C_DamageMeter")
-    local E = rawget(_G, "Enum") or {}
-    if type(M) ~= "table" or type(M.GetCombatSessionFromType) ~= "function" then
-        ns:Diag("fight.meter", "this client has no C_DamageMeter")
-        return nil
-    end
-    local st = type(E.DamageMeterSessionType) == "table" and E.DamageMeterSessionType.Current or 1
-    local dt = type(E.DamageMeterType) == "table" and E.DamageMeterType.DamageDone or 0
-    local ok, session = pcall(M.GetCombatSessionFromType, st, dt)
-    if not ok or type(session) ~= "table" or ns.IsSecret(session) then
-        ns:Diag("fight.meter", "no session: " .. tostring(session))
-        return nil
-    end
-    local okr, total, dps = pcall(function()
-        for _, src in ipairs(session.combatSources or {}) do
-            if src.isLocalPlayer then return src.totalAmount, src.amountPerSecond end
-        end
-    end)
-    if not okr then ns:Diag("fight.meter", "rows withheld: " .. tostring(total)) return nil end
-    total, dps = ns.Plain(total), ns.Plain(dps)
-    ns:Diag("fight.meter", ("read total=%s dps=%s"):format(tostring(total), tostring(dps)))
-    return total, dps
-end
-
-function D.FightText(r)
-    if not r then return nil end
-    local parts = { "Fight " .. Clock(r.dur) }
-    if r.dps and r.dps > 0 then parts[#parts + 1] = ("%d DPS"):format(r.dps) end
-    if r.total and r.total > 0 then parts[#parts + 1] = ("%s damage"):format(BreakUpLargeNumbers and BreakUpLargeNumbers(math.floor(r.total)) or tostring(math.floor(r.total))) end
-    if r.manaUsed and r.manaMax and r.manaMax > 0 then
-        parts[#parts + 1] = ("mana %d%% used (%d left)"):format(math.floor(r.manaUsed / r.manaMax * 100 + 0.5), r.manaEnd or 0)
-        if r.dur >= 20 and r.manaUsed > 0 then
-            parts[#parts + 1] = ("dry after %s at that pace"):format(Clock(r.manaMax / (r.manaUsed / r.dur)))
-        end
-    end
-    return table.concat(parts, "  ·  ")
-end
-
-function D.FightLine()
-    local list = FightDB().list
-    local r = list[#list]
-    return r and T.Hex("text2", D.FightText(r)) or ""
-end
-
-local function FightEnd()
-    local f = D.fightNow
-    D.fightNow = nil
-    if not f then return end
-    local dur = GetTime() - f.t
-    if dur < 8 then return end                    -- a stray hit is not a fight
-    local r = { dur = dur, at = time() }
-    local manaEnd = ns.Plain(UnitPower("player", 0))
-    local manaMax = ns.Plain(UnitPowerMax("player", 0))
-    if f.mana and manaEnd and manaMax then
-        r.manaEnd, r.manaMax, r.manaUsed = manaEnd, manaMax, math.max(0, f.mana - manaEnd)
-    end
-    local total, dps = MeterRead()
-    if total then r.total = total end
-    if dps then r.dps = dps elseif total and dur > 0 then r.dps = total / dur end
-    local db = FightDB()
-    db.list[#db.list + 1] = r
-    while #db.list > 20 do table.remove(db.list, 1) end
-    if db.chat ~= false then ns:Print(D.FightText(r)) end
-    Dirty()
-end
-
-events.PLAYER_REGEN_DISABLED = function()
-    local mana = ns.Plain(UnitPower("player", 0)) or D.manaNow
-    D.fightNow = { t = GetTime(), mana = mana }
-end
+D.FightLine = function() return ns.Fights and ns.Fights.Line() or "" end
+D.Dirty = Dirty                                   -- Fights.lua asks for a repaint after a fight
 
 events.PLAYER_REGEN_ENABLED = function()
-    C_Timer.After(0.6, FightEnd)                  -- let the values become readable again
     D.toldCombat = false
     buffs = D.Buffs()
     Dirty()
@@ -650,21 +637,11 @@ ns:RegisterModule("StatDash", {
         ["stats"] = {
             desc = "show or hide the pop-out stats window",
             usage = "/sb stats",
-            run = function() ns:Print(D.Float() and "Stats window shown: drag it where you want it." or "Stats window hidden.") end,
-        },
-        ["fight"] = {
-            desc = "fight report: last fights, or on / off for the chat line",
-            usage = "/sb fight [on|off]",
-            run = function(args)
-                local a = (args or ""):match("^%s*(%S*)"):lower()
-                local db = FightDB()
-                if a == "on" or a == "off" then
-                    db.chat = a == "on"
-                    ns:Print("Fight report in chat " .. a .. ".")
-                    return
-                end
-                if #db.list == 0 then ns:Print("No fight recorded yet (fights under 8 seconds are skipped).") return end
-                for i = math.max(1, #db.list - 4), #db.list do ns:Print(D.FightText(db.list[i])) end
+            run = function()
+                local on, why = D.Float()
+                if not on then ns:Print("Stats window hidden.")
+                elseif why == "docked" then ns:Print("Stats window on. It shows when you close the Shockblessed window, which has the same list.")
+                else ns:Print("Stats window shown. To move it: /sb move.") end
             end,
         },
     },

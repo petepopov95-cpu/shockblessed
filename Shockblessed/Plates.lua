@@ -50,7 +50,7 @@ local OWN_STUNS = {
 --   usable  target only: Hammer of Wrath usable means the target is <= 20%
 -------------------------------------------------------------------------------
 local EXECUTE = 0.20
-local howCurve, howPath = nil, nil      -- howPath: "curve" | "plain" | "usable"
+local howPath = nil                     -- "curve" | "plain" | "usable"
 local howSpell                          -- Hammer of Wrath spell id or false
 
 local function HowSpell()
@@ -62,35 +62,102 @@ local function HowSpell()
     return howSpell
 end
 
-local function HowCurve()
-    if howCurve ~= nil then return howCurve end
-    howCurve = false
-    if not (UnitHealthPercent and C_CurveUtil and C_CurveUtil.CreateCurve) then
-        ns:Diag("plates.how.curve", "UnitHealthPercent or C_CurveUtil missing")
-        return false
-    end
+-- Step curves on a health percentage. The ready square uses the same ones
+-- for your own health (ns.StepCurve), so they are built and checked here.
+local curves = {}           -- threshold -> { curve =, checked = true | false | nil }
+local curveScale = 1        -- the percentage runs 0..1 unless your own health showed 0..100
+local scaleSeen = false     -- the scale was compared with your own readable health
+
+local function NewCurve(points)
     local ok, curve = pcall(C_CurveUtil.CreateCurve)
-    if not ok or not curve then
-        ns:Diag("plates.how.curve", "CreateCurve failed: " .. tostring(curve))
-        return false
-    end
+    if not ok or not curve then return nil, "CreateCurve failed: " .. tostring(curve) end
     pcall(function()
         if curve.SetType and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then
             curve:SetType(Enum.LuaCurveType.Step)
         end
     end)
-    -- 0..1 percentage in; 1 at or below 20% (+ a hair for rounding), else 0
     local okAdd = pcall(function()
-        curve:AddPoint(0, 1)
-        curve:AddPoint(EXECUTE + 0.0005, 0)
-        curve:AddPoint(1, 0)
+        for _, p in ipairs(points) do curve:AddPoint(p[1], p[2]) end
     end)
-    if not okAdd then
-        ns:Diag("plates.how.curve", "AddPoint failed")
-        return false
-    end
-    howCurve = curve
+    if not okAdd then return nil, "AddPoint failed" end
     return curve
+end
+
+-- Asks the curve itself with plain numbers: true (right), false (wrong) or
+-- nil when this client's curve cannot be asked.
+local function CheckCurve(curve, threshold, scale, deadIsDark)
+    local ok, verdict = pcall(function()
+        if type(curve.Evaluate) ~= "function" then return nil end
+        local below = ns.Plain(curve:Evaluate((threshold - 0.01) * scale))
+        local above = ns.Plain(curve:Evaluate((threshold + 0.01) * scale))
+        local dead = ns.Plain(curve:Evaluate(0))
+        if type(below) ~= "number" or type(above) ~= "number" or type(dead) ~= "number" then return nil end
+        return below >= 0.5 and above < 0.5 and (not deadIsDark or dead < 0.5)
+    end)
+    if not ok then return nil end
+    return verdict
+end
+
+-- The curve that is 1 from just above 0% up to `threshold` (0.20 = 20%) and
+-- 0 elsewhere, plus what its self-check said. nil when it cannot be built.
+function ns.StepCurve(threshold)
+    local e = curves[threshold]
+    if e then return e.curve, e.checked end
+    e = {}
+    curves[threshold] = e
+    if not (UnitHealthPercent and C_CurveUtil and C_CurveUtil.CreateCurve) then
+        ns:Diag("plates.how.curve", "UnitHealthPercent or C_CurveUtil missing")
+        return nil
+    end
+    local s, edge = curveScale, threshold + 0.0005       -- a hair above the line, for rounding
+    -- Dark at 0% (a corpse is not a target), lit up to the line, dark above.
+    -- The doubled points keep it right whether the client reads the curve as
+    -- steps or as straight lines between the points.
+    local curve, err = NewCurve({ { 0, 0 }, { 0.0001 * s, 1 }, { edge * s, 1 }, { (edge + 0.0001) * s, 0 }, { 1 * s, 0 } })
+    local checked = curve and CheckCurve(curve, threshold, s, true)
+    if not curve or checked == false then
+        -- the simpler shape this addon used first (it is also lit at 0%)
+        ns:Diag("plates.how.curve", curve and "the curve failed its own check; using the simpler shape" or tostring(err))
+        local old, err2 = NewCurve({ { 0, 1 }, { edge * s, 0 }, { 1 * s, 0 } })
+        if not old then
+            ns:Diag("plates.how.curve", tostring(err2))
+            return nil
+        end
+        curve, checked = old, CheckCurve(old, threshold, s, false)
+    end
+    e.curve, e.checked = curve, checked
+    ns:Diag("plates.how.check", ("%d%% line: %s"):format(threshold * 100,
+        checked == true and "checked" or (checked == false and "FAILED its check" or "not checked")))
+    return curve, checked
+end
+
+-- Out of combat your own health is readable: compare it with what
+-- UnitHealthPercent says, to know the scale the curves are fed.
+local function CheckScale()
+    if scaleSeen or not UnitHealthPercent then return end
+    local h, m = ns.Plain(UnitHealth("player")), ns.Plain(UnitHealthMax("player"))
+    if not (h and m and m > 0 and h > 0) then return end
+    local ok, v = pcall(UnitHealthPercent, "player", false)
+    v = ok and ns.Plain(v) or nil
+    if type(v) ~= "number" then return end
+    local part = h / m
+    if math.abs(v - part) < 0.03 then
+        scaleSeen = true
+    elseif math.abs(v - part * 100) < 3 then
+        scaleSeen = true
+        if curveScale ~= 100 then
+            curveScale = 100
+            wipe(curves)                                 -- rebuilt for 0..100 when next asked for
+            ns:Diag("plates.how.scale", "health percentage runs 0 to 100 here; curves rebuilt")
+        end
+    else
+        ns:Diag("plates.how.scale", ("own health %.2f but UnitHealthPercent says %s"):format(part, tostring(v)))
+    end
+end
+function ns.HealthScaleSeen() return scaleSeen end
+
+local function HowCurve()
+    return ns.StepCurve(EXECUTE) or false
 end
 
 -- Sets the execute frame's alpha for its unit. Returns the path used.
@@ -190,8 +257,8 @@ local function CreatureKind(unit)
     if name then return TypeNames()[name] or false end
     -- UnitCreatureType is withheld for some units; the tooltip's level line
     -- ("Level 58 Demon") usually is not.
-    local data = ns.Plain(C_TooltipInfo and C_TooltipInfo.GetUnit(unit))
-    local lines = data and ns.Plain(data.lines)
+    local okTip, data = pcall(function() return ns.Plain(C_TooltipInfo.GetUnit(unit)) end)
+    local lines = okTip and data and ns.Plain(data.lines)
     for _, line in ipairs(type(lines) == "table" and lines or {}) do
         local text = ns.Plain(line.leftText)
         if text then
@@ -242,6 +309,57 @@ end
 
 -- The engine aura container that carries the stun icon and the gold box.
 -- Built out of combat only.
+local CC_BLUE = { 0.35, 0.65, 1.00 }
+
+-- Breakable crowd control (sap, sleep, polymorph, banish) on its own slot at
+-- the right of the bar: a blue border and "CC", so it never reads as a stun
+-- to hit. nil when it cannot be built; the stun slot then carries those ids.
+local function BuildCCContainer(ov)
+    local ok, container = pcall(function()
+        local c = CreateFrame("AuraContainer", nil, ov, "CustomAuraContainerTemplate")
+        if not c or not c.AddAuraSlot then return nil end
+        c:SetSize(ICON_SIZE, ICON_SIZE)
+        -- clear of the Hammer of Wrath icon, which sits just right of the bar
+        c:SetPoint("CENTER", ov, "RIGHT", ICON_SIZE / 2 + 24, 0)
+        c:AddAuraSlot("cc", "HARMFUL", {
+            candidateFilters = { includeSpellIDs = ns.SpellData.WideSet() },
+            initializeFrame = function(button)
+                button:EnableMouse(false)
+                button:SetSize(ICON_SIZE, ICON_SIZE)
+                button:SetPoint("CENTER", c, "CENTER")
+                local border = button:CreateTexture(nil, "BACKGROUND")
+                border:SetPoint("TOPLEFT", -1, 1)
+                border:SetPoint("BOTTOMRIGHT", 1, -1)
+                border:SetColorTexture(CC_BLUE[1], CC_BLUE[2], CC_BLUE[3], 1)
+                local icon = button:CreateTexture(nil, "ARTWORK")
+                icon:SetPoint("TOPLEFT", 1, -1)
+                icon:SetPoint("BOTTOMRIGHT", -1, 1)
+                icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                button:SetIcon(icon)
+                local label = button:CreateFontString(nil, "OVERLAY")
+                label:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
+                label:SetPoint("TOP", button, "BOTTOM", 0, -1)
+                label:SetText("CC")
+                label:SetTextColor(CC_BLUE[1], CC_BLUE[2], CC_BLUE[3])
+            end,
+        })
+        c:SetEnabled(false)
+        return c
+    end)
+    if not ok then ns:Diag("plates.cc", "the CC slot could not be built: " .. tostring(container)) end
+    return ok and container or nil
+end
+
+-- The stun filter, the gold box and the icon are handed to a container when
+-- it is built and cannot be changed afterwards. So an overlay keeps one set
+-- of containers per combination of those options ("variant") and switches
+-- between them; nothing is built twice.
+local function VariantKey()
+    local db = DB()
+    return (db.stunWide and "w" or "-") .. (db.stunBox and "b" or "-")
+        .. (db.stunIcon and "i" or "-") .. (db.ccDistinct and "c" or "-")
+end
+
 local function BuildStunContainer(ov)
     local ok, container = pcall(CreateFrame, "AuraContainer", nil, ov, "CustomAuraContainerTemplate")
     if not ok or not container or not container.AddAuraSlot then
@@ -249,10 +367,16 @@ local function BuildStunContainer(ov)
         return nil
     end
     containersOK = true
+    local v = { stun = container }
+    local wide = DB().stunWide
+    if wide and DB().ccDistinct then
+        v.cc = BuildCCContainer(ov)
+        if v.cc then wide = false end                    -- the CC slot shows them instead
+    end
     container:SetSize(ICON_SIZE, ICON_SIZE)
     container:SetPoint("CENTER", ov, "LEFT", -(ICON_SIZE / 2 + 2), 0)
     container:AddAuraSlot("stun", "HARMFUL", {
-        candidateFilters = { includeSpellIDs = ns.SpellData.StunSet(DB().stunWide) },
+        candidateFilters = { includeSpellIDs = ns.SpellData.StunSet(wide) },
         initializeFrame = function(button)
             button:EnableMouse(false)
             button:SetSize(ICON_SIZE, ICON_SIZE)
@@ -265,13 +389,40 @@ local function BuildStunContainer(ov)
             icon:SetPoint("BOTTOMRIGHT", -1, 1)
             icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             button:SetIcon(icon)
-            ov.stunIcon, ov.stunBorder = icon, border
+            v.icon, v.border = icon, border
+            if ov.variant == v then ov.stunIcon, ov.stunBorder = icon, border end
             if DB().stunBox then BuildBox(button, ov) end
-            M.ApplyIconAlpha(ov)
+            local a = DB().stunIcon and 1 or 0
+            pcall(function() icon:SetAlpha(a); border:SetAlpha(a) end)
         end,
     })
     container:SetEnabled(false)
-    return container
+    return container, v
+end
+
+-- Puts the containers for the options as they are now on `ov` (out of combat
+-- only). Returns true when the overlay switched to another set.
+local function UseVariant(ov)
+    local key = VariantKey()
+    if ov.stun and ov.stunKey == key then return false end
+    for _, c in ipairs({ ov.stun or false, ov.cc or false }) do
+        if c then
+            c:SetEnabled(false)
+            c:Hide()
+        end
+    end
+    ov.variants = ov.variants or {}
+    local v = ov.variants[key]
+    if not v then
+        local _, built_ = BuildStunContainer(ov)
+        v = built_
+        if v then ov.variants[key] = v end
+    end
+    ov.variant = v
+    ov.stun, ov.cc = v and v.stun or nil, v and v.cc or nil
+    ov.stunIcon, ov.stunBorder = v and v.icon or nil, v and v.border or nil
+    ov.stunKey = v and key or nil
+    return true
 end
 
 -- the parts whose colour does not depend on the unit
@@ -377,7 +528,7 @@ local function BuildOverlay()
 
     -- a plate that shows up mid-fight with the pool empty gets its stun
     -- container once the fight is over
-    if not InCombatLockdown() then ov.stun = BuildStunContainer(ov) end
+    if not InCombatLockdown() then UseVariant(ov) end
     built = built + 1
     return ov
 end
@@ -389,7 +540,7 @@ local function FillPool()
     while built < POOL_SIZE do free[#free + 1] = BuildOverlay() end
     for _, ov in pairs(byPlate) do
         if not ov.stun then
-            ov.stun = BuildStunContainer(ov)
+            UseVariant(ov)
             BindStun(ov)
         end
     end
@@ -430,6 +581,9 @@ local function Paint(ov)
     if (kind == "demon" and not db.tintDemon) or (kind == "undead" and not db.tintUndead) then
         kind = nil
     end
+    -- a friendly warlock's pet is a demon too: the enemy look is for enemies
+    local friendly = not ov.hostile and not ov.demo
+    if friendly then kind = nil end
     local look = kind and TYPES[kind]
     local c = look and Color(kind)
     local wash = db.wash or 1
@@ -441,7 +595,7 @@ local function Paint(ov)
     ov.tint:SetShown(look ~= nil)
     ov.missing:SetShown(look ~= nil and ov.hasFill == true)
     local label = look ~= nil
-    if not look and ov.secretType ~= nil and db.typeTag then
+    if not look and ov.secretType ~= nil and db.typeTag and not friendly then
         -- The type is withheld from the addon here, but the text widget may
         -- still print it: every plate then names its own type.
         label = pcall(ov.tag.SetText, ov.tag, ov.secretType)
@@ -484,21 +638,35 @@ function BindStun(ov)
     if on then ov.stun:SetUnit(ov.unit) end
     ov.stun:SetEnabled(on)
     ov.stun:SetShown(on)
+    if ov.cc then
+        -- asked for by its own option, so it does not follow the stun icon's
+        local cc = ov.unit ~= nil
+        if cc then ov.cc:SetUnit(ov.unit) end
+        ov.cc:SetEnabled(cc)
+        ov.cc:SetShown(cc)
+    end
 end
 
 local function ReadKind(ov, tries)
     if not ov.unit then return end
     local kind = CreatureKind(ov.unit)
-    if kind == nil and tries > 0 then
-        C_Timer.After(1, function() ReadKind(ov, tries - 1) end)
-        return
-    end
     if not ov.demo then ov.kind = kind or nil end
     do
         local rawType = UnitCreatureType(ov.unit)
         ov.secretType = ns.IsSecret(rawType) and rawType or nil
     end
     Paint(ov)
+    if kind == nil and tries > 0 then
+        -- Not readable yet. The Exorcism test answers at once, so the plate is
+        -- coloured now; the type is asked again in a second, for as long as
+        -- this overlay still shows the same unit.
+        if M.ProbeKind then M.ProbeKind(ov, kind, true) end
+        local token, unit = ov.token, ov.unit
+        C_Timer.After(1, function()
+            if ov.token == token and ov.unit == unit then ReadKind(ov, tries - 1) end
+        end)
+        return
+    end
     if M.ProbeKind then M.ProbeKind(ov, kind) end
     -- what this client let us read, kept apart for dungeons and the open world
     local where = (IsInInstance and IsInInstance()) and "instance" or "world"
@@ -549,6 +717,7 @@ local function Attach(plate, unit)
     ov.unit, ov.kind, ov.judgeUntil, ov.ownStunUntil, ov.demo = unit, nil, nil, nil, nil
     ov.secretType = nil
     ov.verified = nil
+    ov.token = (ov.token or 0) + 1          -- late answers about the last unit are dropped
     ov.hostile = ns.Plain(UnitCanAttack("player", unit)) ~= false
     ov.holy:Hide()
     BindStun(ov)
@@ -563,10 +732,12 @@ local function Detach(plate)
     if not ov then return end
     byPlate[plate] = nil
     ov.unit = nil
+    ov.token = (ov.token or 0) + 1
     if ov.stun then
         -- The engine asserts on a nil unit, so only disable; Attach sets the next unit.
         ov.stun:SetEnabled(false)
     end
+    if ov.cc then ov.cc:SetEnabled(false) end
     ov:Hide()
     for _, t in ipairs(ov.under) do
         t:Hide()
@@ -605,23 +776,25 @@ local function RefreshAll()
     for _, ov in ipairs(free) do M.ApplyColors(ov) end
 end
 
--- The stun filter, the gold box and the icon are handed to a container when it
--- is built, so changing any of them rebuilds every container (out of combat).
+-- A stun option changed: every overlay switches to the containers for the
+-- new combination (out of combat). Several changes in a row, as a zone change
+-- with per-place settings makes, are done as one switch.
+local rebuildWaiting = false
 local function RebuildContainers()
-    ns:AfterCombat("plates-rebuild", function()
-        local all = {}
-        for _, ov in pairs(byPlate) do all[#all + 1] = ov end
-        for _, ov in ipairs(free) do all[#all + 1] = ov end
-        for _, ov in ipairs(all) do
-            if ov.stun then
-                ov.stun:SetEnabled(false)
-                ov.stun:Hide()
+    if rebuildWaiting then return end
+    rebuildWaiting = true
+    C_Timer.After(0.2, function()
+        rebuildWaiting = false
+        ns:AfterCombat("plates-rebuild", function()
+            for _, ov in pairs(byPlate) do UseVariant(ov) end
+            for _, ov in ipairs(free) do
+                if UseVariant(ov) and ov.stun then
+                    ov.stun:Hide()
+                    if ov.cc then ov.cc:Hide() end
+                end
             end
-            ov.stunIcon, ov.stunBorder = nil, nil
-            ov.stun = BuildStunContainer(ov)
-            if ov.stun and not ov.unit then ov.stun:Hide() end
-        end
-        RefreshAll()
+            RefreshAll()
+        end)
     end)
 end
 
@@ -635,7 +808,8 @@ end
 --
 -- It is only believed once it has been seen to say "no" on a creature whose
 -- type was readable and was neither (so it really discriminates on this
--- client), and never again after it says "yes" on such a creature.
+-- client), and not while it is wrong about such creatures more than once in
+-- fifty (see RangeTrusted).
 -------------------------------------------------------------------------------
 local exorcism
 
@@ -665,26 +839,41 @@ local function RangeProbe(unit)
 end
 
 -- The test is believed only on evidence: it must have said "no" about
--- creatures known to be something else and never been wrong about a creature
--- whose type could be read; or, where no type can be read, it must clearly
--- split the enemies it has seen.
+-- creatures known to be something else and "yes" about an Undead or Demon;
+-- or, where no type can be read, it must clearly split the enemies it has
+-- seen. A wrong answer about a creature whose type could be read ends the
+-- trust, unless there are at least 50 such answers and under 2% of them were
+-- wrong: one odd creature does not switch the test off for good.
+-- The ready square asks through the same function (ns.RangeTrusted).
 local function RangeTrusted(S)
-    if (S.otheryes or 0) > 0 or (S.holyno or 0) > 0 then return false end
+    if type(S) ~= "table" then return false end
+    local wrong = (S.otheryes or 0) + (S.holyno or 0)
+    if wrong > 0 then
+        local answers = wrong + (S.otherno or 0) + (S.holyyes or 0)
+        if answers < 50 or wrong / answers >= 0.02 then return false end
+    end
     if (S.otherno or 0) >= 3 and (S.holyyes or 0) + (S.withheldyes or 0) >= 1 then return true end
     return (S.withheldyes or 0) >= 1 and (S.withheldno or 0) >= 5
 end
+ns.RangeTrusted = RangeTrusted
 
-local function ProbeKind(ov, kind)
+-- `early`: a first look while the type is still being asked for. It colours
+-- the plate but is not counted as evidence; the last look is.
+local function ProbeKind(ov, kind, early)
     local answer = RangeProbe(ov.unit)
     if not answer then return end
     local S = ns.cdb.exoRange or {}
     ns.cdb.exoRange = S
-    local group = (kind == nil and "withheld") or (kind and "holy") or "other"
-    S[group .. answer] = (S[group .. answer] or 0) + 1
+    if not early then
+        local group = (kind == nil and "withheld") or (kind and "holy") or "other"
+        S[group .. answer] = (S[group .. answer] or 0) + 1
+    end
     local trusted = RangeTrusted(S)
-    ns:Diag("plates.range", ("other yes/no %d/%d, undead-demon yes/no %d/%d, withheld yes/no %d/%d, trusted=%s"):format(
-        S.otheryes or 0, S.otherno or 0, S.holyyes or 0, S.holyno or 0, S.withheldyes or 0, S.withheldno or 0,
-        tostring(trusted)))
+    if not early then
+        ns:Diag("plates.range", ("other yes/no %d/%d, undead-demon yes/no %d/%d, withheld yes/no %d/%d, trusted=%s"):format(
+            S.otheryes or 0, S.otherno or 0, S.holyyes or 0, S.holyno or 0, S.withheldyes or 0, S.withheldno or 0,
+            tostring(trusted)))
+    end
     if trusted and kind == nil and answer == "yes" and not ov.demo then
         ov.kind = "holy"
         Paint(ov)
@@ -794,12 +983,32 @@ local function Demo()
     end)
 end
 
+-- A unit changed sides (a duel ends, mind control, a faction flag): its plate
+-- gets or loses the enemy look.
+local function OnFaction(_, unit)
+    if type(unit) ~= "string" or not unit:find("^nameplate") then return end
+    local plate = C_NamePlate.GetNamePlateForUnit(unit)
+    local ov = plate and byPlate[plate]
+    if not ov or not ov.unit then return end
+    local ok, can = pcall(UnitCanAttack, "player", ov.unit)
+    local hostile = not ok or ns.Plain(can) ~= false
+    if hostile == ov.hostile then return end
+    ov.hostile = hostile
+    Paint(ov)
+    M.UpdateExecute(ov)
+end
+
 M.events = {
     PLAYER_ENTERING_WORLD = function()
+        pcall(CheckScale)
         FillPool()
         AttachAll()
     end,
-    PLAYER_REGEN_ENABLED = FillPool,
+    PLAYER_REGEN_ENABLED = function()
+        pcall(CheckScale)
+        FillPool()
+    end,
+    UNIT_FACTION = OnFaction,
     NAME_PLATE_UNIT_ADDED = OnAdded,
     NAME_PLATE_UNIT_REMOVED = OnRemoved,
     PLAYER_TARGET_CHANGED = OnTargetChanged,
@@ -812,7 +1021,8 @@ M.events = {
 M.onOptionChanged = function(path)
     if path == "plates.enabled" then
         AttachAll()
-    elseif path == "plates.stunWide" or path == "plates.stunBox" or path == "plates.stunIcon" then
+    elseif path == "plates.stunWide" or path == "plates.stunBox" or path == "plates.stunIcon"
+        or path == "plates.ccDistinct" then
         RebuildContainers()
     elseif path:find("^plates%.") then
         RefreshAll()
@@ -842,11 +1052,15 @@ M.dump = function()
         if ov.kind then typed = typed + 1 end
     end
     local lo, hi, slo, shi = ns.SpellData.JudgementRange()
+    local _, checked = ns.StepCurve(EXECUTE)
     return {
         ("enabled=%s plater=%s overlays=%d on plates=%d demon/undead=%d"):format(
             tostring(DB().enabled), tostring(_G.Plater ~= nil), built, shown, typed),
         ("hammer of wrath: %s, shown via %s"):format(HowSpell() and "known" or "not known",
             tostring(howPath or "nothing yet")),
+        ("20%% line: %s; health scale %s"):format(
+            checked == true and "checked" or (checked == false and "FAILED its check" or "not checked"),
+            scaleSeen and (curveScale == 1 and "checked (0 to 1)" or "checked (0 to 100)") or "not checked"),
         ("stun containers=%s"):format(containersOK == nil and "not built yet"
             or (containersOK and "ok" or "MISSING (no CustomAuraContainerTemplate)")),
         lo and ("Judgement of Command now: %d-%d, %d-%d on a stunned target"):format(lo, hi, slo, shi)
@@ -854,7 +1068,7 @@ M.dump = function()
     }
 end
 
--- 2026-12-20: Kaladin plays Seal of Righteousness now, so the Judgement of
+-- 2026-12-20: the author plays Seal of Righteousness now, so the Judgement of
 -- Command stun box goes off once per character (the setting can turn it back on)
 local baseInit = M.onInit
 M.onInit = function(...)
