@@ -9,7 +9,8 @@
 --   (the gear sheet is Sheet.lua, Activities is Planner.lua; the old
 --   level-58 roadmap page was retired on 21 Dec 2026)
 --   trinkets   the trinket bar's settings and every trinket ranked
---   settings   every switch and size in one place
+--   settings   tabs of switches, sizes and colours (what they do lives in
+--              Settings.lua and in each module)
 --   help       commands and what the colours mean
 -- Each builder is (frame, width) -> height. Pages.Summary(key) gives the
 -- live line under each rail entry.
@@ -316,8 +317,8 @@ local MODULES = {
     { "plates.enabled",    "Nameplate overlays" },
     { "plates.execute",    "Hammer of Wrath at 20%" },
     { "plates.stunBox",    "Stun box (Judgement of Command)" },
-    { "procs.enabled",     "Revelation icon" },
-    { "dashboard.enabled", "Spell bar (seal and cooldowns)" },
+    { "procs.enabled",     "Proc icons" },
+    { "dashboard.enabled", "Ready square (spells you can press)" },
     { "trinkets.enabled",  "Trinket bar" },
     { "consumables.ring",  "Consumables ring" },
 }
@@ -853,101 +854,432 @@ local function Bind(path)
     return function() return ns:GetOption(path) end, function(v) ns:SetOption(path, v) end
 end
 
-local function SettingsCard(parent, x, y, w, title, rows)
-    local card = T.Card(parent, title)
-    card:SetPoint("TOPLEFT", x, y)
-    local list = {}
-    for _, r in ipairs(rows) do
-        local g, s = Bind(r.path or r.choice or r.step or "")
-        if r.path then list[#list + 1] = T.Check(card, r.text, g, s, r.tip)
-        elseif r.choice then list[#list + 1] = T.Choice(card, r.text, r.options, g, s, r.tip)
-        elseif r.step then list[#list + 1] = T.Stepper(card, r.text, g, s, r.min, r.max, r.by, r.fmt)
-        elseif r.button then
-            list[#list + 1] = T.Button(card, r.button, "secondary", nil, r.run, 22)
-        end
+-- One row of a settings card. A row is a table:
+--   path / choice / step / swatch = option path ("ui.x" lives in ns.UI)
+--   check = true with get and set  = a switch that is not a plain option
+--   on = true       an option that counts as on until it is switched off
+--   def             stock value, for rows without one in ns.DEFAULTS
+--   button, run     (confirm = true asks for a second click)
+--   note            a line of text        draw(card, width) = your own control
+local function RowAccess(r)
+    if r.get then return r.get, r.set end
+    local get, set = Bind(r.path or r.choice or r.step or r.swatch)
+    if r.on then return function() return get() ~= false end, set end
+    if r.def ~= nil then
+        return function()
+            local v = get()
+            if v == nil then return r.def end
+            return v
+        end, set
     end
-    local cy = T.Stack(card, list, 14, card.top, 6)
-    card:SetSize(w, -cy + 8)
-    return -cy + 8
+    return get, set
 end
 
-local SETTINGS = {
-    { "Nameplates", {
-        { path = "plates.enabled",     text = "Overlays on nameplates" },
-        { path = "plates.tintDemon",   text = "Purple border and glow on demons" },
-        { path = "plates.tintUndead",  text = "Teal border on undead" },
-        { path = "plates.typeTag",     text = "Demon / Undead tag above the bar" },
-        { path = "plates.stunBox",     text = "Gold box while stunned (Judgement of Command doubles)" },
-        { path = "plates.stunIcon",    text = "Stun icon beside the bar" },
-        { path = "plates.stunWide",    text = "Also sleep, sap, polymorph, banish" },
-        { path = "plates.judgeMarker", text = "Blue corner after you judge a unit" },
-        { button = "Test on visible plates", run = function() ns.commands.plates.run("test") end },
-    } },
-    { "Hammer of Wrath", {
-        { path = "plates.execute",     text = "Light plates at 20% health or less",
-          tip = "The game evaluates the hidden health for the addon, so this works in combat without reading the number." },
-        { path = "plates.executeTick", text = "Gold tick at 20% on every enemy bar" },
-        { choice = "plates.executeStyle", text = "Show", options = {
-            { value = "both", text = "Frame + icon" }, { value = "frame", text = "Frame" }, { value = "icon", text = "Icon" } } },
-    } },
-    { "Revelation proc", {
-        { path = "procs.enabled", text = "Revelation icon with countdown" },
-        { path = "procs.locked",  text = "Lock its position (untick to drag)" },
-        { step = "procs.size", text = "Icon size", min = 32, max = 96, by = 4 },
-        { button = "Move it back", run = function() ns.commands.icon.run("reset") end },
-    } },
-    { "Spell bar", {
-        { path = "dashboard.enabled", text = "Seal and cooldown bar" },
-        { path = "dashboard.locked",  text = "Lock its position (untick to drag)" },
-        { step = "dashboard.scale", text = "Scale", min = 0.6, max = 1.6, by = 0.1, fmt = function(v) return ("%.1f"):format(v) end },
-    } },
-    { "Hover casting and button places", {
-        { button = "Hover casting: switch on or off", run = function() if ns.Hover then ns.Hover.Toggle() end end },
-        { button = "Show the hover button in the middle of the screen", run = function() if ns.Hover then ns.Hover.Reset() end end },
-        { button = "Move buttons (unlock everything to drag)", run = function() if ns.Mover then ns.Mover.Toggle() end end },
-        { button = "Cursor ring: switch on or off", run = function() ns.commands.cursor.run("toggle") end },
-        { button = "Pointer pictures: everywhere / my windows only / off", run = function()
-            local m = ns.CursorRing and ns.CursorRing.Mode() or "swap"
-            ns.commands.cursor.run("mode " .. (m == "swap" and "own" or m == "own" and "ring" or "swap")) end },
-        { button = "Cursor ring: bigger", run = function() ns.commands.cursor.run("size " .. (((ns.cdb.cursor or {}).size or 36) + 8)) end },
-        { button = "Painted spell icons on the bars: switch on or off", run = function() ns.commands.icons.run(ns.SpellIcons and ns.SpellIcons.IsOn() and "off" or "on") end },
-        { button = "Painted UI on EllesmereUI: switch on or off", run = function() if ns.UISkin then ns.UISkin.Set(not ns.UISkin.IsOn()) end end },
-        { button = "Cursor ring: smaller", run = function() ns.commands.cursor.run("size " .. (((ns.cdb.cursor or {}).size or 36) - 8)) end },
-    } },
-    { "Consumables", {
-        { path = "consumables.ring",       text = "Consumables ring button" },
-        { path = "consumables.readyCheck", text = "Check consumables on a ready check" },
-        { button = "Open the readiness panel", run = function()
-            if ns.Consumables and ns.Consumables.Panel then ns.Consumables.Panel:Show() end end },
-    } },
-    { "Window and minimap", {
-        { path = "ui.minimap.shown", text = "Minimap button" },
-        { button = "Reset the window size and place", run = function()
-            ns.UI.Set("guideWindow", {})
-            local f = ns.Guide.frame
-            if f then
-                f:ClearAllPoints(); f:SetPoint("CENTER"); f:SetSize(1060, 700)
-                ns.Guide:Rebuild()
-            end
-        end },
-    } },
-}
+local function RowDefault(r)
+    if r.on then return true end
+    if r.def ~= nil then return r.def end
+    local path = r.path or r.choice or r.step or r.swatch
+    if path and not path:find("^ui%.") then return ns.Settings.Default(path) end
+    return nil
+end
 
-function P.settings(frame, width)
-    local half = math.floor((width - GAP) / 2)
-    local yl, yr = 0, 0
-    for i, s in ipairs(SETTINGS) do
-        if i % 2 == 1 then
-            yl = yl - SettingsCard(frame, 0, yl, half, s[1], s[2]) - GAP
+local Percent = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end
+
+local function ConfirmButton(card, r)
+    local b = T.Button(card, r.button, "secondary", nil, nil, 22)
+    local armed = false
+    b:SetScript("OnClick", function(self)
+        if r.confirm and not armed then
+            armed = true
+            self:SetText("Click again to confirm")
+            C_Timer.After(4, function() armed = false; self:SetText(r.button) end)
+            return
+        end
+        armed = false
+        self:SetText(r.button)
+        r.run()
+    end)
+    if r.tip then T.Tip(b, r.button, r.tip) end
+    return b
+end
+
+-- controls: every control of the page, so that one change repaints them all
+local function SettingsCard(parent, title, rows, w, controls)
+    local card = T.Card(parent, title)
+    local list = {}
+    for _, r in ipairs(rows) do
+        local c
+        if r.note then
+            c = CreateFrame("Frame", nil, card)
+            local fs = T.Text(c, "meta", "OVERLAY", true)
+            fs:SetPoint("TOPLEFT")
+            fs:SetWidth(w - 28)
+            fs:SetText(type(r.note) == "function" and r.note() or r.note)
+            c:SetSize(w - 28, math.ceil(fs:GetStringHeight() or 12) + 2)
+        elseif r.draw then
+            c = r.draw(card, w - 28)
+        elseif r.button then
+            c = ConfirmButton(card, r)
         else
-            yr = yr - SettingsCard(frame, half + GAP, yr, half, s[1], s[2]) - GAP
+            local get, write = RowAccess(r)
+            local function set(v)
+                write(v)
+                for _, other in ipairs(controls) do if other.Refresh then other:Refresh() end end
+            end
+            if r.choice then c = T.Choice(card, r.text, r.options, get, set, r.tip)
+            elseif r.step then c = T.Stepper(card, r.text, get, set, r.min, r.max, r.by, r.fmt)
+            elseif r.swatch then c = T.Swatches(card, r.text, r.options, get, set, r.free)
+            else c = T.Check(card, r.text, get, set, r.tip) end
+        end
+        list[#list + 1] = c
+        controls[#controls + 1] = c
+    end
+    local h = -T.Stack(card, list, 14, card.top, 6) + 8
+    card:SetSize(w, h)
+    return card, h
+end
+
+-- colours to pick from for the nameplates
+local PALETTE = {}
+for _, c in ipairs({
+    { "Purple", 0.78, 0.35, 1.00 }, { "Teal", 0.30, 0.95, 0.85 }, { "Gold", 1.00, 0.82, 0.20 }, { "Sky blue", 0.35, 0.75, 1.00 },
+    { "Green", 0.40, 1.00, 0.35 }, { "Pink", 1.00, 0.45, 0.75 }, { "White", 1.00, 1.00, 1.00 },
+}) do
+    local rgb = { c[2], c[3], c[4] }
+    PALETTE[#PALETTE + 1] = { value = rgb, color = rgb, text = c[1] }
+end
+local ACCENTS = {}
+for _, a in ipairs(T.ACCENTS) do ACCENTS[#ACCENTS + 1] = { value = a.key, color = a.color, text = a.text } end
+
+-- three small health bars in the colours you picked
+local function PlatePreview(card, width)
+    local f = CreateFrame("Frame", nil, card)
+    f:SetSize(width, 56)
+    local bars, barW = {}, math.floor((width - 40) / 3)
+    for i, d in ipairs({ { "demon", "Demon", 0.7, 0.38, "tintDemon" }, { "undead", "Undead", 0.55, 0.34, "tintUndead" }, { "execute", "20% health", 0.2, 0, "execute" } }) do
+        local b = CreateFrame("Frame", nil, f)
+        b:SetSize(barW, 16)
+        b:SetPoint("TOPLEFT", 4 + (i - 1) * (barW + 16), -26)
+        T.Fill(b, { 0.08, 0.03, 0.03 }, 1, "BACKGROUND")
+        local red = b:CreateTexture(nil, "ARTWORK", nil, 0)
+        red:SetPoint("TOPLEFT")
+        red:SetPoint("BOTTOMLEFT")
+        red:SetWidth(math.max(1, barW * d[3]))
+        red:SetColorTexture(0.75, 0.12, 0.10, 1)
+        b.wash = b:CreateTexture(nil, "ARTWORK", nil, 1)
+        b.wash:SetAllPoints(red)
+        b.edge = T.Border(b, C.gold, 1, 2, "OVERLAY")
+        b.tag = T.Text(b, "small")
+        b.tag:SetPoint("BOTTOMLEFT", b, "TOPLEFT", 0, 4)
+        b.tag:SetText(d[2])
+        b.def = d
+        bars[i] = b
+    end
+    function f:Refresh()
+        local p = ns.db.plates
+        for _, b in ipairs(bars) do
+            local d = b.def
+            local c = p.colors[d[1]]
+            local on = p.enabled and p[d[5]]
+            if d[1] == "execute" then on = on and p.executeStyle ~= "icon" end
+            b.wash:SetColorTexture(c[1], c[2], c[3], on and math.min(1, d[4] * (p.wash or 1)) or 0)
+            b.edge:SetColor(c, 1)
+            b.edge:SetShown(on)
+            b.tag:SetTextColor(c[1], c[2], c[3])
         end
     end
-    -- the trinket bar has its own page
-    local b = T.Button(frame, "Trinket bar settings", "secondary", nil, function() ns.Guide:SelectTab("trinkets") end, 24)
-    local y = math.min(yl, yr)
-    b:SetPoint("TOPLEFT", 0, y)
-    return -y + 32
+    f:Refresh()
+    return f
+end
+
+-- "hide" tables hold what is switched off; the switches show what is on
+local function HideRow(path, key, text, def)
+    local get, set = Bind(path)
+    return { text = text, def = def,
+        get = function() return not (get() or {})[key] end,
+        set = function(v)
+            local t = ns.Settings.Copy(get() or {})
+            t[key] = (not v) and true or nil
+            set(t)
+        end }
+end
+
+local function CharDB(key)
+    ns.cdb[key] = ns.cdb[key] or {}
+    return ns.cdb[key]
+end
+
+local TRINKETS = {
+    { path = "trinkets.enabled", text = "Show the trinket bar" },
+    { path = "trinkets.ghosts", text = "Show top trinkets you do not own, greyed" },
+    { choice = "trinkets.flyout", text = "Open the list on", options = { { value = "hover", text = "Hover" }, { value = "click", text = "Right-click" } } },
+    { step = "trinkets.size", text = "Button size", min = 28, max = 56, by = 2 },
+    { step = "trinkets.scale", text = "Scale", min = 0.6, max = 1.6, by = 0.1, fmt = Percent },
+}
+
+local function MoveButton()
+    return { button = "Move buttons", run = function() ns.Mover.Toggle() end,
+        tip = "Unlocks everything Shockblessed puts on screen and closes this window. Drag what you like, then click Done." }
+end
+
+local TABS = {
+    { key = "window", text = "Window", cards = function()
+        local sections = {}
+        for _, s in ipairs(ns.Guide.SECTIONS) do
+            if s.key ~= "overview" then sections[#sections + 1] = HideRow("ui.hideSections", s.key, s.label, true) end
+        end
+        return {
+            { "Look", {
+                { swatch = "ui.accent", text = "Button colour", options = ACCENTS, def = "teal" },
+                { step = "ui.windowScale", text = "Window size", min = 0.7, max = 1.3, by = 0.05, fmt = Percent, def = 1 },
+                { step = "ui.windowSolid", text = "Solid background", min = 0.3, max = 1, by = 0.1, fmt = Percent, def = 1 },
+                { path = "ui.art", text = "Painted pictures and frames (after a reload)", on = true },
+                { button = "Reload the interface", run = function() ReloadUI() end,
+                    tip = "The live stats column also takes a new button colour after a reload." },
+                { button = "Reset the window size and place", run = function() ns.Guide:FitWindow("default"); ns.Guide:Rebuild() end },
+            } },
+            { "Menu on the left", sections },
+            { "Opening", {
+                { path = "ui.openLast", text = "Open on the page I was on last", def = false,
+                    tip = "Off: the window always opens on Overview." },
+                { text = "Live stats column", def = true,
+                    get = function() return not ns.UI.Get("dashHidden") end,
+                    set = function(v) ns.UI.Set("dashHidden", not v or nil) end },
+                { path = "ui.minimap.shown", text = "Minimap button", on = true },
+            } },
+            { "Around the game", {
+                { path = "character.ilvl", text = "Item levels on the character and inspect windows" },
+                { text = "Painted spell icons on the action bars", def = true,
+                    get = function() return ns.SpellIcons.IsOn() end,
+                    set = function(v)
+                        CharDB("spellIcons").off = (not v) and true or nil
+                        ns.SpellIcons.Refresh()
+                        ns.Dashboard.Rebuild()
+                    end },
+                { text = "Painted game UI (needs EllesmereUI)",
+                    tip = "Changes EllesmereUI's own look and puts it back when you switch it off. Outside a fight only; reload once afterwards.",
+                    get = function() return ns.UISkin.IsOn() end, set = function(v) ns.UISkin.Set(v) end },
+            } },
+        }
+    end },
+    { key = "plates", text = "Nameplates", cards = function()
+        return {
+            { "Undead and demons", {
+                { path = "plates.enabled", text = "Overlays on nameplates" },
+                { path = "plates.tintDemon", text = "Colour demons" },
+                { swatch = "plates.colors.demon", text = "Demon colour", options = PALETTE, free = true },
+                { path = "plates.tintUndead", text = "Colour undead" },
+                { swatch = "plates.colors.undead", text = "Undead colour", options = PALETTE, free = true },
+                { step = "plates.wash", text = "Colour strength", min = 0, max = 2, by = 0.2, fmt = Percent },
+                { path = "plates.typeTag", text = "Demon / Undead tag above the bar" },
+            } },
+            { "Preview", {
+                { draw = PlatePreview },
+                { button = "Test on visible plates", run = function() ns.commands.plates.run("test") end },
+            } },
+            { "Hammer of Wrath", {
+                { path = "plates.execute", text = "Light plates at 20% health or less",
+                    tip = "The game evaluates the hidden health for the addon, so this works in combat without reading the number." },
+                { path = "plates.executeTick", text = "Tick at 20% on every enemy bar" },
+                { choice = "plates.executeStyle", text = "Show", options = {
+                    { value = "both", text = "Frame + icon" }, { value = "frame", text = "Frame" }, { value = "icon", text = "Icon" } } },
+                { swatch = "plates.colors.execute", text = "Colour", options = PALETTE, free = true },
+            } },
+            { "Stuns and judgements", {
+                { path = "plates.stunIcon", text = "Stun icon beside the bar" },
+                { path = "plates.stunBox", text = "Gold box while stunned (Judgement of Command)" },
+                { path = "plates.stunWide", text = "Also sleep, sap, polymorph, banish" },
+                { path = "plates.judgeMarker", text = "Corner mark after you judge a unit" },
+                { swatch = "plates.colors.judge", text = "Mark colour", options = PALETTE, free = true },
+                { step = "plates.judgeSeconds", text = "Mark stays for", min = 4, max = 30, by = 2, fmt = function(v) return v .. " s" end },
+            } },
+        }
+    end },
+    { key = "fight", text = "In a fight", cards = function()
+        local spells = {}
+        for _, list in ipairs({ ns.Dashboard.SPELLS, ns.Dashboard.EMERGENCY }) do
+            for _, name in ipairs(list) do
+                if ns.Dashboard.KnownSpell(name) then spells[#spells + 1] = HideRow("dashboard.hide", name, name, true) end
+            end
+        end
+        local icons = {
+            { path = "procs.enabled", text = "Show proc icons" },
+            HideRow("procs.hide", "revelation", "Revelation", true),
+        }
+        for _, d in ipairs({ { "vengeance", "Vengeance" }, { "soulforge", "Soulforge, 4 pieces" }, { "emblem", "Draconic Infused Emblem" } }) do
+            icons[#icons + 1] = HideRow("procs.hide", d[1], d[2], true)
+        end
+        icons[#icons + 1] = { step = "procs.size", text = "Icon size", min = 32, max = 96, by = 4 }
+        icons[#icons + 1] = MoveButton()
+        return {
+            { "Ready square", {
+                { path = "dashboard.enabled", text = "Show the spells you can press" },
+                { step = "dashboard.scale", text = "Size", min = 0.6, max = 1.6, by = 0.1, fmt = Percent },
+                { step = "dashboard.perRow", text = "Spells in a row", min = 2, max = 7, by = 1 },
+                MoveButton(),
+            } },
+            { "Spells in the square", spells },
+            { "Proc icons", icons },
+        }
+    end },
+    { key = "bars", text = "Buttons", cards = function()
+        local trinkets = { MoveButton() }
+        for i, r in ipairs(TRINKETS) do table.insert(trinkets, i, r) end
+        return {
+            { "Trinket bar", trinkets },
+            { "Consumables", {
+                { path = "consumables.ring", text = "Consumables ring button" },
+                { path = "consumables.readyCheck", text = "Check consumables on a ready check" },
+                { button = "Open the readiness panel", run = function() ns.Consumables.Panel:Show() end },
+            } },
+            { "Pop-out windows", {
+                { text = "Live stats", get = function() return (ns.UI.Get("statFloat") or {}).shown == true end, set = function(v) ns.StatDash.Float(v) end },
+                { text = "Activity tracker", get = function() return (ns.UI.Get("trackFloat") or {}).shown == true end, set = function(v) ns.Planner.Tracker(v) end },
+            } },
+            { "Places on screen", {
+                { note = "Puts the proc icons, ready square, trinket bar, ring button and hover button back where they started." },
+                { button = "Move everything back", confirm = true, run = function()
+                    ns:AfterCombat("settings-places-back", function()
+                        for _, cmd in ipairs({ "icon", "dash", "trinkets", "ring" }) do ns.commands[cmd].run("reset") end
+                        if not CharDB("hover").hidden then ns.Hover.Reset() end
+                    end)
+                end },
+            } },
+        }
+    end },
+    { key = "mouse", text = "Mouse", cards = function()
+        local function Cursor() return CharDB("cursor") end
+        local function Row(field, stock)
+            return function() return Cursor()[field] or stock end,
+                function(v) Cursor()[field] = v; ns.CursorRing.Apply() end
+        end
+        local getSize, setSize = Row("size", 36)
+        local getPtr, setPtr = Row("ptr", 36)
+        local getMode, setMode = Row("mode", "swap")
+        return {
+            { "Hover casting", {
+                { text = "Cast on whatever is under the mouse", get = function() return ns.Hover.IsOn() end, set = function(v) ns.Hover.Set(v) end,
+                    tip = "Spells on your bars go to the unit under the cursor: bodies, party and raid frames, nameplates." },
+                { text = "Hover button on screen", def = true, get = function() return not CharDB("hover").hidden end, set = function(v) ns.Hover.Show(v) end },
+                { button = "Bring the button to the middle", run = function() ns.Hover.Reset() end },
+            } },
+            { "Pointer", {
+                { text = "Glowing ring and pointer pictures", def = true, get = function() return not Cursor().off end,
+                    set = function(v) Cursor().off = (not v) and true or nil; ns.CursorRing.Apply() end },
+                { step = true, text = "Ring size", min = 20, max = 160, by = 4, get = getSize, set = setSize, def = 36 },
+                { choice = true, text = "Pictures", get = getMode, set = setMode, def = "swap", options = {
+                    { value = "swap", text = "Everywhere" }, { value = "own", text = "My windows" }, { value = "ring", text = "Off" } } },
+                { step = true, text = "Picture size", min = 20, max = 96, by = 4, get = getPtr, set = setPtr, def = 36 },
+            } },
+        }
+    end },
+    { key = "messages", text = "Messages", cards = function()
+        local function Flag(key, field)
+            return function() return CharDB(key)[field] ~= false end, function(v) CharDB(key)[field] = v end
+        end
+        local getFight, setFight = Flag("fights", "chat")
+        local getStep, setStep = Flag("planner", "chat")
+        local getPin, setPin = Flag("planner", "autoPin")
+        return {
+            { "Chat", {
+                { text = "Fight report after each fight", get = getFight, set = setFight, def = true,
+                    tip = "Length, mana used and, where the game tells, your damage." },
+                { text = "Next step when an activity step is done", get = getStep, set = setStep, def = true },
+                { path = "ui.timerAlert", text = "Profession cooldown is ready", on = true },
+            } },
+            { "Sound and map", {
+                { path = "ui.timerSound", text = "Sound when a profession cooldown is ready", on = true },
+                { text = "Map pin on each new activity step", get = getPin, set = setPin, def = true },
+            } },
+        }
+    end },
+    { key = "places", text = "Per place", cards = function()
+        local S = ns.Settings
+        return {
+            { "Settings per place", {
+                { text = "Keep separate settings for each kind of place", get = S.PlacesOn, set = function(v)
+                    S.SetPlaces(v)
+                    ns.Guide:Rebuild()
+                end },
+                { note = function()
+                    if not S.PlacesOn() then
+                        return "Off: one set of settings everywhere. Switched on, the open world, dungeons, raids and battlegrounds each remember their own."
+                    end
+                    return "You are in: " .. T.Hex("gold", S.PLACES[S.Place()]) .. ". What you change now counts only for this kind of place, and comes back by itself when you return."
+                end },
+                { button = "Use my current settings in every place", confirm = true, run = function()
+                    S.SameEverywhere()
+                    ns.Guide:Status("Every place now starts from the settings you have here.")
+                end },
+            } },
+            { "What is kept per place", {
+                { note = "Nameplates, ready square, proc icons, trinket bar and consumables. A place you have not visited yet starts with the settings you arrive with." },
+                { note = "The same everywhere: the window's look, the mouse, messages, and where things sit on your screen." },
+            } },
+        }
+    end },
+}
+
+local settingsTab = "window"
+local undo          -- { [row id] = value before } after "defaults", until you leave the tab
+
+function P.settings(frame, width)
+    local tab = TABS[1]
+    local x = 0
+    for _, t in ipairs(TABS) do
+        if t.key == settingsTab then tab = t end
+        local b = T.Button(frame, t.text, "secondary", nil, function()
+            settingsTab, undo = t.key, nil
+            if ns.Guide.scrollStatus then ns.Guide.scrollStatus.settings = nil end
+            ns.Guide:Rebuild()
+        end, 26)
+        b:SetPoint("TOPLEFT", x, 0)
+        b:SetSelected(t.key == settingsTab)
+        x = x + b:GetWidth() + 5
+    end
+
+    -- each card goes under the shorter column
+    local half = math.floor((width - GAP) / 2)
+    local left, right = 26 + GAP, 26 + GAP
+    local controls, cards = {}, tab.cards()
+    for _, c in ipairs(cards) do
+        local card, h = SettingsCard(frame, c[1], c[2], half, controls)
+        if left <= right then
+            card:SetPoint("TOPLEFT", 0, -left)
+            left = left + h + GAP
+        else
+            card:SetPoint("TOPLEFT", half + GAP, -right)
+            right = right + h + GAP
+        end
+    end
+
+    local y = math.max(left, right)
+    -- defaults for the rows of this tab that have one, with a way back
+    local rows = {}
+    for i, c in ipairs(cards) do
+        for j, r in ipairs(c[2]) do
+            local def
+            if not (r.button or r.note or r.draw) then def = RowDefault(r) end
+            if def ~= nil then rows[#rows + 1] = { id = i .. "." .. j, row = r, def = def } end
+        end
+    end
+    if #rows > 0 then
+        local b = T.Button(frame, undo and "Undo: bring my settings back" or "Put this tab back to its defaults", "secondary", nil, function()
+            local S, before, now = ns.Settings, undo, {}
+            for _, e in ipairs(rows) do
+                local get, set = RowAccess(e.row)
+                local want = e.def
+                now[e.id] = S.Copy(get())
+                if before then want = before[e.id] end
+                if want ~= nil and not S.Same(want, now[e.id]) then set(want) end
+            end
+            undo = (not before) and now or nil
+            ns.Guide:Rebuild()
+        end, 24)
+        b:SetPoint("TOPLEFT", 0, -y)
+        y = y + 32
+    end
+    return y
 end
 
 -------------------------------------------------------------------------------
@@ -959,7 +1291,7 @@ function P.help(frame, width)
     local cy = card.top
     local blocks = {
         { "Sections", "Overview: your numbers, what to chase next and the switches. Activities: pick a goal and follow its steps. " ..
-            "Gear: every slot in the game's own order, gold = best in slot, green = near it; click a slot for its options. Trinkets: the trinket bar. Consumables: what to carry and the ring. Transmog: try-on." },
+            "Settings (top right): colours, sizes, what shows in a fight. Gear: every slot in the game's own order, gold = best in slot, green = near it; click a slot for its options. Trinkets: the trinket bar. Consumables: what to carry and the ring. Transmog: try-on." },
         { "Nameplates", "Purple = demon, teal = undead. Gold box (off by default; for Seal of Command) = stunned, Judgement of Command hits double. Gold tick = 20% " ..
             "health; gold frame and hammer icon = Hammer of Wrath is castable on that unit." },
         { "Grades", T.Hex("S", "S") .. " consensus BiS,  " .. T.Hex("A", "A") .. " BiS in one source or within ~3 DPS,  " ..

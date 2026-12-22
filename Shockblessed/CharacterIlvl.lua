@@ -137,6 +137,9 @@ local function Hook()
 end
 
 ns:RegisterModule("CharacterIlvl", {
+    onOptionChanged = function(path)
+        if path == "character.ilvl" then M.Update(); M.UpdateInspect() end
+    end,
     onInit = function() Hook() end,
     events = {
         PLAYER_EQUIPMENT_CHANGED = function() M.Update() end,

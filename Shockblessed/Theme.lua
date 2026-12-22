@@ -14,7 +14,8 @@
 --   T.Icon               item or spell icon in a thin frame
 --   T.Tip                a simple tooltip on hover
 --   T.Bar                a value bar with an optional cap marker
---   T.Check, T.Choice, T.Stepper   settings controls bound to get/set
+--   T.Check, T.Choice, T.Stepper, T.Swatches   settings controls bound to get/set
+--   T.ApplyAccent        the colour of everything you can click (ui.accent)
 -------------------------------------------------------------------------------
 local _, ns = ...
 
@@ -53,6 +54,17 @@ local C = {
     clayD   = { 0.42, 0.22, 0.15 },
 }
 T.C = C
+
+-- The clickable colour. C.teal and C.tealL are changed in place, because
+-- every file and button style holds on to those two tables.
+T.ACCENTS = {
+    { key = "teal",    text = "Storm",   color = { 0.247, 0.722, 0.690 }, light = { 0.42, 0.86, 0.80 } },
+    { key = "blue",    text = "Azure",   color = { 0.25, 0.55, 0.90 },    light = { 0.52, 0.76, 1.00 } },
+    { key = "gold",    text = "Gold",    color = { 0.85, 0.63, 0.20 },    light = { 1.00, 0.84, 0.45 } },
+    { key = "violet",  text = "Violet",  color = { 0.58, 0.38, 0.88 },    light = { 0.78, 0.64, 1.00 } },
+    { key = "green",   text = "Emerald", color = { 0.27, 0.68, 0.36 },    light = { 0.52, 0.88, 0.58 } },
+    { key = "crimson", text = "Crimson", color = { 0.80, 0.25, 0.25 },    light = { 1.00, 0.56, 0.52 } },
+}
 
 -- grade letters from GearData
 T.GRADE = {
@@ -102,6 +114,14 @@ local function Font(key)
     return f
 end
 T.Font = Font
+
+function T.ApplyAccent()
+    local want = ns.UI.Get("accent")
+    local pick = T.ACCENTS[1]
+    for _, a in ipairs(T.ACCENTS) do if a.key == want then pick = a end end
+    for i = 1, 3 do C.teal[i], C.tealL[i] = pick.color[i], pick.light[i] end
+    if fonts.button then fonts.button:SetTextColor(C.tealL[1], C.tealL[2], C.tealL[3]) end
+end
 
 function T.Text(parent, kind, layer, wrap)
     local fs = parent:CreateFontString(nil, layer or "OVERLAY")
@@ -309,8 +329,12 @@ end
 
 -- The double frame of a window: dark bronze outside, bronze 1 px inside.
 function T.WindowFrame(frame)
-    T.Fill(frame, C.ink, 0.97, "BACKGROUND", -8)
-    T.Backdrop(frame, 4)
+    local layers = { { T.Fill(frame, C.ink, 0.97, "BACKGROUND", -8), 1 } }
+    local drop = T.Backdrop(frame, 4)
+    layers[#layers + 1] = drop.bg and { drop.bg, 1 }
+    layers[#layers + 1] = drop.paper and { drop.paper, 1 }
+    layers[#layers + 1] = drop.rays and { drop.rays, 0.10 }
+    layers[#layers + 1] = drop.vignette and { drop.vignette, drop.bg and 0.3 or 0.7 }
     local inner = CreateFrame("Frame", nil, frame)
     inner:SetPoint("TOPLEFT", 3, -3)
     inner:SetPoint("BOTTOMRIGHT", -3, 3)
@@ -329,6 +353,11 @@ function T.WindowFrame(frame)
     local ok = CreateColor and pcall(band.SetGradient, band, "VERTICAL",
         CreateColor(C.ink[1], C.ink[2], C.ink[3], 0), CreateColor(C.panel2[1], C.panel2[2], C.panel2[3], 0.55))
     if not ok then band:SetColorTexture(C.panel2[1], C.panel2[2], C.panel2[3], 0.25) end
+    -- how solid the window's background is: 1 = as designed
+    function frame:SetSolid(a)
+        for _, l in ipairs(layers) do l[1]:SetAlpha(l[2] * a) end
+        band:SetShown(a > 0.95)
+    end
     return inner
 end
 
@@ -656,6 +685,75 @@ function T.Stepper(parent, label, get, set, lo, hi, step, fmt)
     end
     minus:SetScript("OnClick", function() set(math.max(lo, round((get() or lo) - step))); f:Refresh() end)
     plus:SetScript("OnClick", function() set(math.min(hi, round((get() or lo) + step))); f:Refresh() end)
+    f:Refresh()
+    return f
+end
+
+-- A row of colours to pick from. options = { { value = ..., color = {r,g,b},
+-- text = "tooltip" }, ... }. With `free`, the value is the colour itself and
+-- "More" opens the game's own colour picker.
+local function SameColor(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for i = 1, 3 do if math.abs((a[i] or 0) - (b[i] or 0)) > 0.005 then return false end end
+    return true
+end
+
+function T.Swatches(parent, label, options, get, set, free)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(400, 24)
+    f.label = T.Text(f, "body")
+    f.label:SetPoint("LEFT", 0, 0)
+    f.label:SetWidth(122)
+    f.label:SetText(label)
+    f.buttons = {}
+    for i, o in ipairs(options) do
+        local b = CreateFrame("Button", nil, f)
+        b:SetSize(20, 20)
+        b:SetPoint("LEFT", 126 + (i - 1) * 24, 0)
+        T.Fill(b, o.color, 1, "ARTWORK")
+        b.edge = T.Border(b, C.bronzeD, 1, 1, "OVERLAY")
+        b.pick = T.Border(b, { 1, 1, 1 }, 1, 2, "OVERLAY")
+        b.value = o.value
+        b:SetScript("OnClick", function() set(o.value) f:Refresh() end)
+        if o.text then T.Tip(b, o.text) end
+        f.buttons[i] = b
+    end
+    if free then
+        local own = CreateFrame("Frame", nil, f)
+        own:SetSize(20, 20)
+        own:SetPoint("LEFT", 126 + #options * 24, 0)
+        own.tex = T.Fill(own, { 1, 1, 1 }, 1, "ARTWORK")
+        T.Border(own, { 1, 1, 1 }, 1, 2, "OVERLAY")
+        f.own = own
+        local picker = ColorPickerFrame
+        if picker and picker.SetupColorPickerAndShow then
+            local more = T.Button(f, "More", "secondary", 52, function()
+                local was = get()
+                picker:SetupColorPickerAndShow({
+                    r = was[1], g = was[2], b = was[3], hasOpacity = false,
+                    swatchFunc = function()
+                        local r, g, b = picker:GetColorRGB()
+                        set({ r, g, b })
+                        f:Refresh()
+                    end,
+                    cancelFunc = function() set(was) f:Refresh() end,
+                })
+            end, 22)
+            more:SetPoint("LEFT", own, "RIGHT", 6, 0)
+        end
+    end
+    function f:Refresh()
+        local v, listed = get(), false
+        for _, b in ipairs(self.buttons) do
+            local on = SameColor(b.value, v)
+            b.pick:SetShown(on)
+            listed = listed or on
+        end
+        if self.own then
+            self.own:SetShown(not listed)
+            self.own.tex:SetColorTexture(v[1], v[2], v[3], 1)
+        end
+    end
     f:Refresh()
     return f
 end

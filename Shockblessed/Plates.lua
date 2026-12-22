@@ -23,13 +23,12 @@ local M = {}
 ns.Plates = M
 
 local GOLD = { 1.00, 0.84, 0.25 }
-local JUDGE = { 0.35, 0.75, 1.00 }
 -- Enemy bars are red, so neither colour is red: a red wash on red is invisible.
 local TYPES = {
-    demon  = { label = "Demon",  color = { 0.78, 0.35, 1.00 }, tint = 0.38, glow = 0.55 },
-    undead = { label = "Undead", color = { 0.30, 0.95, 0.85 }, tint = 0.34 },
+    demon  = { label = "Demon",  tint = 0.38, glow = 0.55 },
+    undead = { label = "Undead", tint = 0.34 },
     -- known only as "Exorcism works on it": the game told us nothing else
-    holy   = { label = "Undead or Demon", color = { 0.30, 0.95, 0.85 }, tint = 0.34 },
+    holy   = { label = "Undead or Demon", tint = 0.34 },
 }
 -- Hammer of Justice by rank: the stun box is also lit from your own cast, so
 -- it does not depend on the engine showing the enemy's aura.
@@ -51,7 +50,6 @@ local OWN_STUNS = {
 --   usable  target only: Hammer of Wrath usable means the target is <= 20%
 -------------------------------------------------------------------------------
 local EXECUTE = 0.20
-local HOW_COLOR = { 1.00, 0.82, 0.20 }
 local howCurve, howPath = nil, nil      -- howPath: "curve" | "plain" | "usable"
 local howSpell                          -- Hammer of Wrath spell id or false
 
@@ -163,6 +161,12 @@ local containersOK = nil
 
 local function DB() return ns.db.plates end
 
+-- the colours are yours to choose (settings page); "holy" shares undead's
+local function Color(kind)
+    if kind == "holy" then kind = "undead" end
+    return DB().colors[kind]
+end
+
 -------------------------------------------------------------------------------
 -- Creature type
 -------------------------------------------------------------------------------
@@ -262,12 +266,22 @@ local function BuildStunContainer(ov)
             icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             button:SetIcon(icon)
             ov.stunIcon, ov.stunBorder = icon, border
-            BuildBox(button, ov)
+            if DB().stunBox then BuildBox(button, ov) end
             M.ApplyIconAlpha(ov)
         end,
     })
     container:SetEnabled(false)
     return container
+end
+
+-- the parts whose colour does not depend on the unit
+function M.ApplyColors(ov)
+    local how, judge, holy = Color("execute"), Color("judge"), Color("holy")
+    ov.tick:SetColorTexture(how[1], how[2], how[3], 0.9)
+    for _, t in ipairs(ov.how.edges) do t:SetColorTexture(how[1], how[2], how[3], 1) end
+    ov.howGlow:SetColorTexture(how[1], how[2], how[3], 0.45)
+    ov.judge:SetColorTexture(judge[1], judge[2], judge[3], 1)
+    for _, t in ipairs(ov.holy.textures) do t:SetColorTexture(holy[1], holy[2], holy[3], 1) end
 end
 
 local function BuildOverlay()
@@ -300,7 +314,7 @@ local function BuildOverlay()
     ov.holy:SetAllPoints()
     ov.holy:Hide()
     do
-        local c = TYPES.holy.color
+        local c = Color("holy")
         local list = BuildEdges(ov.holy, ov, EDGE, "ARTWORK")
         for _, t in ipairs(list) do
             t:SetColorTexture(c[1], c[2], c[3], 1)
@@ -325,7 +339,6 @@ local function BuildOverlay()
     -- set by ApplyExecute, possibly from a secret value)
     ov.tick = ov:CreateTexture(nil, "OVERLAY", nil, 2)
     ov.tick:SetWidth(2)
-    ov.tick:SetColorTexture(HOW_COLOR[1], HOW_COLOR[2], HOW_COLOR[3], 0.9)
     ov.tick:SetPoint("TOP", ov, "TOPLEFT", 20, 0)
     ov.tick:SetPoint("BOTTOM", ov, "BOTTOMLEFT", 20, 0)
     ov:SetScript("OnSizeChanged", function(self, w)
@@ -338,12 +351,10 @@ local function BuildOverlay()
     ov.how:SetAllPoints()
     ov.how:SetAlpha(0)
     ov.how.edges = BuildEdges(ov.how, ov, EDGE, "OVERLAY")
-    for _, t in ipairs(ov.how.edges) do t:SetColorTexture(HOW_COLOR[1], HOW_COLOR[2], HOW_COLOR[3], 1) end
     ov.how.glow = ov.how:CreateTexture(nil, "BACKGROUND")
     ov.how.glow:SetPoint("TOPLEFT", -5, 5)
     ov.how.glow:SetPoint("BOTTOMRIGHT", 5, -5)
     ov.how.glow:SetBlendMode("ADD")
-    ov.how.glow:SetColorTexture(HOW_COLOR[1], HOW_COLOR[2], HOW_COLOR[3], 0.45)
     ov.howGlow = ov.how.glow
     -- colour washes are drawn on the health bar itself, above its fill and
     -- below the bar's own text (Plater's HP numbers stay on top)
@@ -361,8 +372,8 @@ local function BuildOverlay()
     ov.judge = ov:CreateTexture(nil, "OVERLAY")
     ov.judge:SetSize(8, 8)
     ov.judge:SetPoint("TOPRIGHT")
-    ov.judge:SetColorTexture(JUDGE[1], JUDGE[2], JUDGE[3], 1)
     ov.judge:Hide()
+    M.ApplyColors(ov)
 
     -- a plate that shows up mid-fight with the pool empty gets its stun
     -- container once the fight is over
@@ -420,9 +431,10 @@ local function Paint(ov)
         kind = nil
     end
     local look = kind and TYPES[kind]
-    local c = look and look.color
+    local c = look and Color(kind)
+    local wash = db.wash or 1
     if look then
-        ov.tint:SetColorTexture(c[1], c[2], c[3], look.tint)
+        ov.tint:SetColorTexture(c[1], c[2], c[3], math.min(1, look.tint * wash))
         ov.tag:SetText(look.label)
         ov.tag:SetTextColor(c[1], c[2], c[3])
     end
@@ -441,7 +453,7 @@ local function Paint(ov)
         t:SetShown(look ~= nil)
     end
     if look and look.glow then
-        ov.glow:SetColorTexture(c[1], c[2], c[3], look.glow)
+        ov.glow:SetColorTexture(c[1], c[2], c[3], math.min(1, look.glow * wash))
         ov.glow:Show()
         ov.glowPulse:Play()
     else
@@ -468,7 +480,7 @@ end
 
 function BindStun(ov)
     if not ov.stun then return end
-    local on = (DB().stunBox and ov.unit ~= nil) and true or false
+    local on = ((DB().stunBox or DB().stunIcon) and ov.unit ~= nil) and true or false
     if on then ov.stun:SetUnit(ov.unit) end
     ov.stun:SetEnabled(on)
     ov.stun:SetShown(on)
@@ -586,13 +598,15 @@ local function RefreshAll()
     for _, ov in pairs(byPlate) do
         BindStun(ov)
         M.ApplyIconAlpha(ov)
+        M.ApplyColors(ov)
         Paint(ov)
         M.UpdateExecute(ov)
     end
+    for _, ov in ipairs(free) do M.ApplyColors(ov) end
 end
 
--- The stun filter is handed to a container when it is built, so a change of
--- the "wide" option rebuilds every container (out of combat).
+-- The stun filter, the gold box and the icon are handed to a container when it
+-- is built, so changing any of them rebuilds every container (out of combat).
 local function RebuildContainers()
     ns:AfterCombat("plates-rebuild", function()
         local all = {}
@@ -798,7 +812,7 @@ M.events = {
 M.onOptionChanged = function(path)
     if path == "plates.enabled" then
         AttachAll()
-    elseif path == "plates.stunWide" then
+    elseif path == "plates.stunWide" or path == "plates.stunBox" or path == "plates.stunIcon" then
         RebuildContainers()
     elseif path:find("^plates%.") then
         RefreshAll()

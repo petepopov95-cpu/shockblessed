@@ -31,6 +31,7 @@ local SPELLS = {
 }
 -- the smaller bottom row
 local EMERGENCY = { "Lay on Hands", "Divine Shield", "Blessing of Protection" }
+M.SPELLS, M.EMERGENCY = SPELLS, EMERGENCY      -- the settings page lists them
 -- these do nothing to any other kind of enemy
 local HOLY_ONLY = { ["Exorcism"] = true, ["Holy Wrath"] = true }
 -- first action slot and key binding name of each bar, in reading order
@@ -54,6 +55,7 @@ local function KnownSpell(name)
     if IsPlayerSpell and not IsPlayerSpell(info.spellID) then return nil end
     return info
 end
+M.KnownSpell = KnownSpell
 
 -- the painted picture of a spell, or the game's own
 local function Picture(name, info)
@@ -349,6 +351,7 @@ local function BuildSpellTiles()
     local ok, bars = pcall(ReadBars)
     if not ok then ns:Diag("dash.bars", tostring(bars)); bars = {} end
 
+    local hide, perRow = DB().hide or {}, DB().perRow or PER_ROW
     local main, last = { sealTile }, {}
     sealTile.rank, sealTile.order = nil, 0
     for i = #SEALS, 1, -1 do                    -- Righteousness, the first, wins
@@ -357,7 +360,7 @@ local function BuildSpellTiles()
     end
     local function Add(list, names, size)
         for i, name in ipairs(names) do
-            local info = KnownSpell(name)
+            local info = not hide[name] and KnownSpell(name)
             if info then
                 local t, at = MakeTile(name, info, size), bars[name]
                 t.rank, t.order, t.keyText = at and at.rank, i, at and at.key or nil
@@ -375,7 +378,7 @@ local function BuildSpellTiles()
     Add(last, EMERGENCY, SMALL)
 
     local shock = made["Holy Shock"]
-    local favor = made["Divine Favor"]
+    local favor = KnownSpell("Divine Favor")
     if shock and favor and not shock.favor then
         shock.favor = true
         -- a glow on Holy Shock while Divine Favor is up: it will crit
@@ -388,7 +391,7 @@ local function BuildSpellTiles()
         end)
     end
 
-    -- rows of four, each centred
+    -- rows of `perRow`, each centred
     local y = 0
     local function Row(list, from, to, size)
         local n = to - from + 1
@@ -402,9 +405,9 @@ local function BuildSpellTiles()
         end
         y = y + size + GAP
     end
-    for from = 1, #main, PER_ROW do Row(main, from, math.min(from + PER_ROW - 1, #main), TILE) end
+    for from = 1, #main, perRow do Row(main, from, math.min(from + perRow - 1, #main), TILE) end
     if #last > 0 then Row(last, 1, #last, SMALL) end
-    bar:SetSize(PER_ROW * TILE + (PER_ROW - 1) * GAP, y - GAP)
+    bar:SetSize(math.max(perRow * TILE + (perRow - 1) * GAP, #last * SMALL + (#last - 1) * GAP), y - GAP)
     M.order = main
 end
 
@@ -418,6 +421,8 @@ local function Rebuild()
         ns:AfterCombat("dash-spells", function() BuildSpellTiles(); PaintAll() end)
     end)
 end
+
+M.Rebuild = Rebuild
 
 -- only for a client whose engine buttons cannot run a cooldown themselves
 local function PaintSeal()
@@ -520,6 +525,7 @@ M.events = {
 }
 
 M.onOptionChanged = function(path)
+    if path == "dashboard.perRow" or path:find("^dashboard%.hide") then Rebuild() end
     if path:find("^dashboard%.") then M.Refresh() end
 end
 

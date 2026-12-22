@@ -1,134 +1,159 @@
 -------------------------------------------------------------------------------
 -- Shockblessed -- Settings.lua
 --
--- The one settings page, in the game's Options > AddOns list. Every switch is
--- also reachable through /sb.
+-- Behind the settings page (drawn by Pages.lua):
+--   * opening it, also from the game's Options > AddOns list
+--   * defaults for one option or a whole tab
+--   * places: separate settings for the open world, dungeons, raids and
+--     battlegrounds. While that is on, the live settings belong to the place
+--     you are in; walking into another place files them away and brings that
+--     place's own back.
 -------------------------------------------------------------------------------
 local _, ns = ...
 
 local M = {}
 ns.Settings = M
 
-local panel, category
-local controls = {}
+local function Copy(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, x in pairs(v) do out[k] = Copy(x) end
+    return out
+end
+M.Copy = Copy
 
-local LAYOUT = {
-    { header = "Nameplates" },
-    { path = "plates.enabled",     text = "Show overlays on nameplates" },
-    { path = "plates.tintDemon",   text = "Purple border, wash and glow on demons" },
-    { path = "plates.tintUndead",  text = "Teal border and wash on undead" },
-    { path = "plates.typeTag",     text = "Small Demon / Undead tag above the bar" },
-    { path = "plates.stunBox",     text = "Gold box while the unit is stunned (Judgement of Command doubles)" },
-    { path = "plates.stunIcon",    text = "Small stun icon beside the bar" },
-    { path = "plates.stunWide",    text = "Also for sleep, sap, polymorph and banish (bonus not confirmed)" },
-    { path = "plates.judgeMarker", text = "Blue corner for a few seconds after you judge a unit" },
-    { header = "Revelation proc" },
-    { path = "procs.enabled",      text = "Show the Revelation icon" },
-    { path = "procs.locked",       text = "Lock its position (untick to drag it)" },
-    { size = "procs.size",         text = "Icon size", min = 32, max = 96, step = 4,
-      reset = function() ns.commands.icon.run("reset") end },
-    { header = "Rotation bar" },
-    { path = "dashboard.enabled",  text = "Show the rotation bar (seal and cooldowns)" },
-    { path = "dashboard.locked",   text = "Lock its position (untick to drag it)" },
-    { header = "Consumables and minimap" },
-    { path = "ui.minimap.shown",   text = "Minimap button" },
-    { path = "consumables.ring",       text = "Show the consumables ring button" },
-    { path = "consumables.readyCheck", text = "Check consumables on a ready check" },
-    { button = "Open the readiness panel", run = function()
-        if ns.Consumables.Panel then ns.Consumables.Panel:Show() end
-    end },
+local function Same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not Same(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+M.Same = Same
+
+--- The stock value of an option, as a copy.
+function M.Default(path)
+    local t = ns.DEFAULTS
+    for part in path:gmatch("[^%.]+") do
+        if type(t) ~= "table" then return nil end
+        t = t[part]
+    end
+    return Copy(t)
+end
+
+-------------------------------------------------------------------------------
+-- Places
+-------------------------------------------------------------------------------
+local GROUPS = { "plates", "procs", "dashboard", "trinkets", "consumables" }
+M.PLACES = {
+    world = "Open world", party = "Dungeons", raid = "Raids", pvp = "Battlegrounds",
 }
 
-local function Get(path)
-    if path:find("^ui%.") then return ns.UI.Get(path:sub(4)) end
-    return ns:GetOption(path)
+local function DB()
+    ns.db.places = ns.db.places or { on = false, saved = {} }
+    return ns.db.places
 end
 
-local function Set(path, value)
-    if path:find("^ui%.") then return ns.UI.Set(path:sub(4), value) end
-    ns:SetOption(path, value)
+function M.Place()
+    local inside, kind = IsInInstance()
+    if not inside then return "world" end
+    if kind == "arena" then kind = "pvp" end
+    return M.PLACES[kind] and kind or "party"
 end
 
-local function Sync()
-    for _, c in ipairs(controls) do c.sync() end
+-- "locked" only says whether move mode is on, so it is never filed away
+local function Snapshot()
+    local out = {}
+    for _, g in ipairs(GROUPS) do
+        out[g] = Copy(ns.db[g])
+        out[g].locked = nil
+    end
+    return out
 end
 
+local function Restore(saved)
+    local changed = false
+    for _, g in ipairs(GROUPS) do
+        local want, live, keys = saved[g] or {}, ns.db[g], {}
+        for k in pairs(want) do keys[k] = true end
+        for k in pairs(live) do keys[k] = true end
+        keys.locked = nil
+        for k in pairs(keys) do
+            local v = want[k]
+            if v == nil then v = M.Default(g .. "." .. k) end      -- an option newer than the saved copy
+            if not Same(v, live[k]) then
+                ns:SetOption(g .. "." .. k, Copy(v))
+                changed = true
+            end
+        end
+    end
+    return changed
+end
+
+local function Arrive()
+    ns:AfterCombat("settings-place", function()
+        local db = DB()
+        local now = M.Place()
+        if not db.on or db.current == now then return end
+        if db.current then db.saved[db.current] = Snapshot() end
+        db.current = now
+        if db.saved[now] and Restore(db.saved[now]) then
+            ns:Print("settings for " .. M.PLACES[now]:lower() .. " are on.")
+        end
+        if ns.Guide and ns.Guide:IsShown() then ns.Guide:Rebuild() end
+    end)
+end
+
+function M.PlacesOn() return DB().on == true end
+
+-- Switched on, the settings you have now become this place's own.
+function M.SetPlaces(on)
+    local db = DB()
+    db.on = on and true or false
+    db.current = on and M.Place() or nil
+end
+
+--- Every place starts again from the settings you have now.
+function M.SameEverywhere()
+    wipe(DB().saved)
+end
+
+-------------------------------------------------------------------------------
+-- Opening
+-------------------------------------------------------------------------------
+function M.Open()
+    ns.Guide:SelectTab("settings")
+end
+
+-- The game's own Options > AddOns list only points to the real page.
 local function Build()
-    panel = CreateFrame("Frame")
+    local panel = CreateFrame("Frame")
     panel.name = "Shockblessed"
-    panel:SetScript("OnShow", Sync)
-
     local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 16, -16)
     title:SetText("Shockblessed " .. ns.VERSION)
-
-    local y = -48
-    for _, row in ipairs(LAYOUT) do
-        if row.header then
-            y = y - 6
-            local h = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-            h:SetPoint("TOPLEFT", 16, y)
-            h:SetText(row.header)
-            y = y - 20
-        elseif row.path then
-            local cb = ns.UI.NewToggle(panel, "check", row.text, 24, y)
-            cb:SetScript("OnClick", function(self) Set(row.path, self:GetChecked() and true or false) end)
-            controls[#controls + 1] = { sync = function() cb:SetChecked(Get(row.path) == true) end }
-            y = y - 24
-        elseif row.size then
-            local label = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-            label:SetPoint("TOPLEFT", 28, y - 4)
-            local minus = ns.UI.NewButton(panel, "-", 24, 20)
-            minus:SetPoint("TOPLEFT", 200, y)
-            local plus = ns.UI.NewButton(panel, "+", 24, 20)
-            plus:SetPoint("LEFT", minus, "RIGHT", 4, 0)
-            local function step(d)
-                local v = math.max(row.min, math.min(row.max, (Get(row.size) or row.min) + d))
-                Set(row.size, v)
-                label:SetText(row.text .. ": " .. v)
-            end
-            minus:SetScript("OnClick", function() step(-row.step) end)
-            plus:SetScript("OnClick", function() step(row.step) end)
-            if row.reset then
-                local r = ns.UI.NewButton(panel, "Move to centre", 130, 20)
-                r:SetPoint("LEFT", plus, "RIGHT", 12, 0)
-                r:SetScript("OnClick", row.reset)
-            end
-            controls[#controls + 1] = { sync = function() label:SetText(row.text .. ": " .. tostring(Get(row.size))) end }
-            y = y - 28
-        elseif row.button then
-            local b = ns.UI.NewButton(panel, row.button, 200, 22)
-            b:SetPoint("TOPLEFT", 24, y)
-            b:SetScript("OnClick", row.run)
-            y = y - 28
-        end
-    end
-
-    category = Settings.RegisterCanvasLayoutCategory(panel, "Shockblessed")
-    Settings.RegisterAddOnCategory(category)
-end
-
--- The window's own Settings page; the game's Options > AddOns page stays as
--- a second way in.
-function M.Open()
-    if ns.Guide and ns.Guide.SelectTab then
-        ns.Guide:SelectTab("settings")
-        return
-    end
-    if not category then return end
-    Settings.OpenToCategory(category:GetID())
+    local open = ns.UI.NewButton(panel, "Open the settings", 180, 24)
+    open:SetPoint("TOPLEFT", 16, -48)
+    open:SetScript("OnClick", function()
+        if SettingsPanel and not InCombatLockdown() then HideUIPanel(SettingsPanel) end
+        M.Open()
+    end)
+    Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(panel, "Shockblessed"))
 end
 
 M.events = {
-    PLAYER_LOGIN = function() if not panel then Build() end end,
+    PLAYER_LOGIN = Build,
+    PLAYER_ENTERING_WORLD = Arrive,
 }
-
-M.onOptionChanged = function()
-    if panel and panel:IsVisible() then Sync() end
-end
 
 M.slash = {
     settings = { desc = "open the settings page", run = M.Open },
 }
+
+M.dump = function()
+    local kept = {}
+    for k in pairs(DB().saved) do kept[#kept + 1] = k end
+    table.sort(kept)
+    return { ("separate settings per place: %s, here %s, kept: %s"):format(DB().on and "on" or "off", M.Place(), table.concat(kept, ", ")) }
+end
 
 ns:RegisterModule("Settings", M)

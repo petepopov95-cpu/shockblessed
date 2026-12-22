@@ -562,6 +562,19 @@ local function BuildExtra(def)
     return h
 end
 
+-- An icon can be switched off by itself (procs.hide). The engine's container
+-- is only shown, hidden or switched out of combat.
+local function ShowIcon(key, frame, box)
+    local db = DB()
+    local on = db.enabled and not (db.hide and db.hide[key]) and true or false
+    if frame.sbOn == on then return end
+    ns:AfterCombat("proc-show-" .. key, function()
+        frame.sbOn = on
+        frame:SetShown(on)
+        if box then pcall(box.SetEnabled, box, on) end
+    end)
+end
+
 local function RefreshExtras()
     local db = DB()
     for _, h in ipairs(extras) do
@@ -569,8 +582,7 @@ local function RefreshExtras()
         h:SetSize(db.size, db.size)
         h:ClearAllPoints()
         h:SetPoint(p.point or "CENTER", UIParent, p.point or "CENTER", p.x or 0, p.y or 180)
-        h:SetShown(db.enabled)
-        if h.container then pcall(h.container.SetEnabled, h.container, db.enabled and true or false) end
+        ShowIcon(h.def.key, h, h.container)
         local unlocked = not db.locked
         h:EnableMouse(unlocked)
         h.placeholder:SetShown(unlocked)
@@ -628,8 +640,7 @@ function M.Refresh()
     local db = DB()
     ApplySize()
     ApplyPosition()
-    holder:SetShown(db.enabled)
-    if container then container:SetEnabled(db.enabled and true or false) end
+    ShowIcon("revelation", holder, container)
     local unlocked = not db.locked
     holder:EnableMouse(unlocked)
     placeholder:SetShown(unlocked)

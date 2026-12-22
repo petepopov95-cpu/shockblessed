@@ -50,6 +50,7 @@ EllesmereUI is made by someone else and is not free to redistribute, so it is li
 - It was built for one character: a level 60 Human Shockadin with Alchemy and Leatherworking. Gear grades, gold plans and stat marks assume that.
 - `/sb macros` adds 21 macros to your account list. It never deletes a macro, but it does overwrite one that already has the same name, such as `Judge` or `Heal`.
 - The painted mouse pointer switches on the game's software pointer. `/sb cursor off` hides it, and `/console HardwareCursor 1` puts the game setting back.
+- `/sb settings` has seven tabs for colours, sizes and what shows, and can keep separate settings for the open world, dungeons, raids and battlegrounds.
 - `/sb help` lists every command. `/sb move` unlocks every button so you can place it.
 - Gold rates and prices are estimates from December 2026.
 

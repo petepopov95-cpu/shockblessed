@@ -606,7 +606,7 @@ local HERO = {
     trinkets    = { "trinkets", "Trinkets", "What to wear, what to chase, what to swap in for a fight." },
     consumables = { "consumables", "Consumables", "Two presets whose buffs all stack. Click a line to change it." },
     gold        = { "gold", "Gold", "The goal, the pace, and the farms that pay for it." },
-    settings    = { "alt", "Settings", "Switch whole parts of the addon on or off." },
+    settings    = { "alt", "Settings", "Pick a tab. Everything you change is applied at once." },
     help        = { "alt", "Help", "Commands and what each part does." },
     looks       = { "looks", "Transmog", "The gold-and-steel knight: try pieces on and see where they drop." },
 }
@@ -723,7 +723,7 @@ local function Footer(key)
     elseif key == "consumables" then return "Click a line to change its item, right-click to go back. The ring by your minimap uses the active preset."
     elseif key == "gold" then return "Rates are what the cited farmers report on Forever; your realm's prices move them."
     elseif key == "looks" then return "Try-on only: nothing is equipped or bought."
-    elseif key == "settings" then return "Changes apply at once and are saved per account."
+    elseif key == "settings" then return "Most settings are shared by all your characters; places, hover casting, the mouse pointer and chat lines are kept per character."
     end
     return "/sb help lists every command."
 end
@@ -800,6 +800,8 @@ local function Bounds()
     local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
     if type(sw) ~= "number" or sw < 400 then sw = 1280 end
     if type(sh) ~= "number" or sh < 300 then sh = 720 end
+    local scale = UI.Get("windowScale") or 1        -- the window's own units
+    sw, sh = sw / scale, sh / scale
     local maxW, maxH = math.floor(sw - 8), math.floor(sh - 8)
     return math.min(1000, maxW), math.min(600, maxH), maxW, maxH, sw, sh
 end
@@ -847,9 +849,11 @@ end
 local function WindowButton(parent, kind, onClick)
     local b = Theme.Button(parent, "", "ghost", 28, onClick, 28)
     local c = TC.tealL
+    b.glyph = {}
     local function Line(w, h, x, y)
         local t = b:CreateTexture(nil, "OVERLAY")
         t:SetColorTexture(c[1], c[2], c[3], 0.95)
+        b.glyph[#b.glyph + 1] = t
         t:SetSize(w, h)
         t:SetPoint("BOTTOMLEFT", b, "CENTER", x, y)
     end
@@ -868,7 +872,7 @@ local function RailItem(rail, def, i)
     local b = CreateFrame("Button", nil, rail)
     b.key = def.key
     b:SetHeight(46)
-    b:SetPoint("TOPLEFT", 8, -10 - (i - 1) * 50)
+    b:SetPoint("TOPLEFT", 8, -10 - (i - 1) * 50)     -- LayoutRail closes the gaps of hidden ones
     b:SetPoint("RIGHT", -8, 0)
     b.sel = b:CreateTexture(nil, "BACKGROUND", nil, 1)
     b.sel:SetAllPoints()
@@ -896,6 +900,38 @@ local function RailItem(rail, def, i)
     return b
 end
 
+-- Sections you hid in the settings leave no gap. Overview always stays.
+function M:LayoutRail()
+    local hide, n = UI.Get("hideSections") or {}, 0
+    for _, b in ipairs(self.railItems) do
+        local shown = b.key == "overview" or not hide[b.key]
+        b:SetShown(shown)
+        if shown then
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", 8, -10 - n * 50)
+            b:SetPoint("RIGHT", -8, 0)
+            n = n + 1
+        end
+    end
+end
+
+-- Your choices for the window itself: size, see-through, colour, sections.
+function M:ApplyLook()
+    local f = self.frame
+    if not f then return end
+    f:SetScale(UI.Get("windowScale") or 1)
+    f:SetSolid(UI.Get("windowSolid") or 1)
+    self:LayoutRail()
+    local a, l = TC.teal, TC.tealL
+    for _, b in ipairs(self.railItems) do
+        b.sel:SetColorTexture(a[1], a[2], a[3], 0.13)
+        b.bar:SetColorTexture(a[1], a[2], a[3], 1)
+    end
+    for _, b in ipairs(self.windowButtons) do
+        for _, t in ipairs(b.glyph) do t:SetColorTexture(l[1], l[2], l[3], 0.95) end
+    end
+end
+
 function M:EnsureFrame()
     if self.frame then return self.frame end
     local status = Saved("guideWindow")
@@ -904,6 +940,7 @@ function M:EnsureFrame()
     local f = CreateFrame("Frame", "ShockblessedGuide", UIParent)
     f:SetFrameStrata("HIGH")
     f:SetToplevel(true)
+    f:SetScale(UI.Get("windowScale") or 1)
     f:SetSize(status.width or WIN_W, status.height or WIN_H)
     f:SetPoint(status.point or "CENTER", UIParent, status.point or "CENTER", status.x or 0, status.y or 0)
     f:SetClampedToScreen(true)
@@ -973,6 +1010,7 @@ function M:EnsureFrame()
     end)
     restore:SetPoint("RIGHT", max, "LEFT", -2, 0)
     Theme.Tip(restore, "Default size", "Puts the window back to its default size in the middle of the screen. /sb window does the same.")
+    self.windowButtons = { max, restore }
     self.headerButtons = {}
     local help = Theme.Button(header, "?", "secondary", 28, function()
         M:SelectTab(M.tab == "help" and (M.lastSection or "overview") or "help")
@@ -986,7 +1024,7 @@ function M:EnsureFrame()
     settings:SetIcon("Interface\\Icons\\INV_Misc_Gear_01")
     settings.key = "settings"
     settings:SetPoint("RIGHT", help, "LEFT", -6, 0)
-    Theme.Tip(settings, "Settings", "Every switch and size in one place: plates, Hammer of Wrath, Revelation, trinket bar, ring.")
+    Theme.Tip(settings, "Settings", "Colours, sizes, what shows in a fight, and separate settings for the open world, dungeons and raids.")
     self.headerButtons = { help, settings }
     local stats = Theme.Button(header, "Stats", "secondary", nil, function()
         UI.Set("dashHidden", not UI.Get("dashHidden") or nil)
@@ -1081,6 +1119,7 @@ function M:EnsureFrame()
     self.statusBar = st
 
     self.frame, self.body = f, body
+    self:ApplyLook()
     self:FitWindow()        -- a saved size from a bigger screen or UI scale must still fit
     if self.maxButton then self.maxButton:SetSelected(Saved("guideWindow").maximized and true or false) end
     return f
@@ -1138,6 +1177,7 @@ end
 -- returns to the section you were on.
 function M:Open(last)
     local saved = UI.Get("guideTab")
+    last = last or UI.Get("openLast") == true
     local tab = last and saved or "overview"
     if type(tab) ~= "string" or not BUILDERS[tab] then tab = "overview" end
     local ok = self:SelectTab(tab)
@@ -1175,8 +1215,8 @@ local function CheckTimers()
         local started = timers[t.name]
         if type(started) == "number" and now >= started + t.hours * 3600 and told[t.name] ~= started then
             told[t.name] = started
-            ns:Print("|cff40ff40" .. t.name .. " is ready.|r")
-            if SOUNDKIT and SOUNDKIT.READY_CHECK then PlaySound(SOUNDKIT.READY_CHECK) end
+            if UI.Get("timerAlert") ~= false then ns:Print("|cff40ff40" .. t.name .. " is ready.|r") end
+            if UI.Get("timerSound") ~= false and SOUNDKIT and SOUNDKIT.READY_CHECK then PlaySound(SOUNDKIT.READY_CHECK) end
         end
     end
     if M:IsShown() and M.tab == "professions" then M:RepaintProgress() end
@@ -1207,6 +1247,19 @@ M.onInit = function()
     if not M.ticker then
         M.ticker = C_Timer.NewTicker(60, CheckTimers)
         C_Timer.After(10, CheckTimers)
+    end
+end
+
+M.onOptionChanged = function(path)
+    if path == "ui.accent" then
+        Theme.ApplyAccent()
+        M:ApplyLook()
+        if M:IsShown() then M:Rebuild() end
+    elseif path == "ui.windowScale" then
+        M:ApplyLook()
+        if M:FitWindow() and M:IsShown() then M:Rebuild() end
+    elseif path == "ui.windowSolid" or path:find("^ui%.hideSections") then
+        M:ApplyLook()
     end
 end
 

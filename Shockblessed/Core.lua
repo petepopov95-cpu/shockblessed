@@ -48,16 +48,26 @@ local DEFAULTS = {
         execute = true,       -- Hammer of Wrath: light plates at 20% or less
         executeTick = true,   -- the gold tick at 20% on every enemy bar
         executeStyle = "both", -- "frame", "icon" or "both"
+        wash = 1,             -- strength of the colour on the bar, 1 = as designed
+        colors = {
+            demon   = { 0.78, 0.35, 1.00 },
+            undead  = { 0.30, 0.95, 0.85 },
+            execute = { 1.00, 0.82, 0.20 },
+            judge   = { 0.35, 0.75, 1.00 },
+        },
     },
     procs = {
         enabled = true,
         size = 56,
         locked = true,
+        hide = {},            -- [icon key] = true: that proc icon stays off
     },
     dashboard = {
         enabled = true,
         locked = true,
         scale = 1,
+        perRow = 4,
+        hide = {},            -- [spell name] = true: left out of the square
     },
     trinkets = {
         enabled = true,       -- the two-button trinket bar
@@ -71,8 +81,13 @@ local DEFAULTS = {
         ring = true,          -- the ring button on screen
         readyCheck = true,    -- check consumables when a ready check starts
     },
+    character = {
+        ilvl = true,          -- item levels on the character and inspect windows
+    },
     ui = {},                  -- owned by ns.UI (guide, minimap, windows)
 }
+
+ns.DEFAULTS = DEFAULTS
 
 local CHAR_DEFAULTS = {
     iconPoint = { point = "CENTER", x = 0, y = 180 },
@@ -243,6 +258,7 @@ ns:On("ADDON_LOADED", function(_, name)
     Migrate(ns.db)
     ApplyDefaults(ns.db, DEFAULTS)
     ApplyDefaults(ns.cdb, CHAR_DEFAULTS)
+    if ns.Theme then ns.Theme.ApplyAccent() end      -- before any window is drawn
     for _, m in pairs(ns.modules) do
         if m.onInit then xpcall(m.onInit, geterrorhandler()) end
     end
