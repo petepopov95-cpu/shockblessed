@@ -1,0 +1,671 @@
+-------------------------------------------------------------------------------
+-- Shockblessed -- Theme.lua
+--
+-- The look shared by the main window, the trinket bar and the settings page.
+-- Layout and palette follow the Forever Guide addon's window (dark ink
+-- surfaces, bronze frames, gold headings, parchment text, teal only on things
+-- you can click), redrawn here with flat colour textures: no image files.
+--
+--   T.C / T.Hex          colours
+--   T.Text               font strings in the theme's type scale
+--   T.Fill / T.Border    flat fill and a 1 px frame
+--   T.Panel / T.Card     sunken panel, card with a heading
+--   T.Button             primary / secondary / ghost buttons
+--   T.Icon               item or spell icon in a thin frame
+--   T.Tip                a simple tooltip on hover
+--   T.Bar                a value bar with an optional cap marker
+--   T.Check, T.Choice, T.Stepper   settings controls bound to get/set
+-------------------------------------------------------------------------------
+local _, ns = ...
+
+local T = {}
+ns.Theme = T
+
+local FLAT = "Interface\\Buttons\\WHITE8X8"
+T.FLAT = FLAT
+
+local C = {
+    ink     = { 0.051, 0.063, 0.086 },
+    panel   = { 0.078, 0.094, 0.125 },
+    panel2  = { 0.110, 0.126, 0.160 },
+    sunken  = { 0.035, 0.043, 0.060 },
+    bronzeD = { 0.29, 0.22, 0.13 },
+    bronze  = { 0.54, 0.41, 0.22 },
+    gold    = { 0.81, 0.65, 0.36 },
+    goldL   = { 0.96, 0.84, 0.57 },
+    teal    = { 0.247, 0.722, 0.690 },
+    tealL   = { 0.42, 0.86, 0.80 },
+    heading = { 1, 0.82, 0 },
+    text    = { 0.925, 0.890, 0.812 },
+    text2   = { 0.663, 0.624, 0.545 },
+    text3   = { 0.46, 0.44, 0.39 },
+    good    = { 0.36, 0.77, 0.43 },
+    warn    = { 0.91, 0.64, 0.23 },
+    bad     = { 0.90, 0.38, 0.35 },
+    -- the warm "Claude" set used by the Gold page: warm dark surfaces,
+    -- cream text, one terracotta accent
+    warm    = { 0.118, 0.106, 0.098 },
+    warm2   = { 0.165, 0.149, 0.137 },
+    warmE   = { 0.33, 0.27, 0.23 },
+    cream   = { 0.961, 0.929, 0.867 },
+    clay    = { 0.85, 0.47, 0.34 },
+    clayL   = { 0.94, 0.63, 0.51 },
+    clayD   = { 0.42, 0.22, 0.15 },
+}
+T.C = C
+
+-- grade letters from GearData
+T.GRADE = {
+    S = { 1.00, 0.50, 0.00 },     -- legendary orange: consensus BiS
+    A = { 0.64, 0.21, 0.93 },     -- epic purple
+    B = { 0.00, 0.44, 0.87 },     -- rare blue
+    C = { 0.60, 0.60, 0.60 },
+    X = { 0.40, 0.40, 0.40 },
+}
+
+local function hex(c) return ("ff%02x%02x%02x"):format(c[1] * 255, c[2] * 255, c[3] * 255) end
+function T.Hex(key, s)
+    local c = C[key] or T.GRADE[key] or C.text
+    return "|c" .. hex(c) .. tostring(s) .. "|r"
+end
+
+-------------------------------------------------------------------------------
+-- Type scale
+-------------------------------------------------------------------------------
+local DISPLAY = "Fonts\\MORPHEUS.TTF"
+local SPECS = {
+    -- key = { file, size, colour }
+    display = { DISPLAY, 24, "heading" },
+    title   = { DISPLAY, 19, "heading" },
+    card    = { DISPLAY, 16, "heading" },
+    nav     = { nil, 13, "text" },
+    name    = { nil, 13, "text" },
+    body    = { nil, 12, "text" },
+    meta    = { nil, 11, "text2" },
+    small   = { nil, 10, "text3" },
+    button  = { nil, 12, "tealL" },
+    number  = { nil, 13, "text" },
+    big     = { nil, 22, "text" },
+}
+local fonts = {}
+local function Font(key)
+    if fonts[key] then return fonts[key] end
+    local spec = SPECS[key] or SPECS.body
+    local f = CreateFont("ShockblessedTheme_" .. key)
+    local ok = spec[1] and pcall(f.SetFont, f, spec[1], spec[2], "")
+    if not ok then f:SetFont(STANDARD_TEXT_FONT, spec[2], "") end
+    local c = C[spec[3]]
+    f:SetTextColor(c[1], c[2], c[3])
+    f:SetShadowColor(0, 0, 0, 0.9)
+    f:SetShadowOffset(1, -1)
+    fonts[key] = f
+    return f
+end
+T.Font = Font
+
+function T.Text(parent, kind, layer, wrap)
+    local fs = parent:CreateFontString(nil, layer or "OVERLAY")
+    fs:SetFontObject(Font(kind or "body"))
+    fs:SetJustifyH("LEFT")
+    if wrap then
+        fs:SetWordWrap(true)
+        if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(false) end
+    else
+        fs:SetWordWrap(false)
+    end
+    return fs
+end
+
+-------------------------------------------------------------------------------
+-- Surfaces
+-------------------------------------------------------------------------------
+function T.Fill(frame, color, alpha, layer, sub)
+    local t = frame:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
+    t:SetAllPoints()
+    t:SetColorTexture(color[1], color[2], color[3], alpha or 1)
+    return t
+end
+
+-- A 1 px (or `size`) frame drawn just inside `frame`. Returns a group with
+-- SetColor / Show / Hide.
+function T.Border(frame, color, alpha, size, layer)
+    size = size or 1
+    color = color or C.bronze
+    local g = { tex = {} }
+    local specs = {
+        { "TOPLEFT", 0, 0, "TOPRIGHT", 0, -size },
+        { "BOTTOMLEFT", 0, size, "BOTTOMRIGHT", 0, 0 },
+        { "TOPLEFT", 0, 0, "BOTTOMLEFT", size, 0 },
+        { "TOPRIGHT", -size, 0, "BOTTOMRIGHT", 0, 0 },
+    }
+    for i, s in ipairs(specs) do
+        local t = frame:CreateTexture(nil, layer or "BORDER")
+        t:SetPoint("TOPLEFT", frame, s[1], s[2], s[3])
+        t:SetPoint("BOTTOMRIGHT", frame, s[4], s[5], s[6])
+        t:SetColorTexture(color[1], color[2], color[3], alpha or 1)
+        g.tex[i] = t
+    end
+    function g:SetColor(c, a) for _, t in ipairs(self.tex) do t:SetColorTexture(c[1], c[2], c[3], a or 1) end end
+    function g:Show() for _, t in ipairs(self.tex) do t:Show() end end
+    function g:Hide() for _, t in ipairs(self.tex) do t:Hide() end end
+    function g:SetShown(v) if v then self:Show() else self:Hide() end end
+    return g
+end
+
+-------------------------------------------------------------------------------
+-- Art: our own textures in Media\ (drawn by research/art/make_textures.py, or
+-- supplied by Kaladin). Every image layer sits ABOVE a flat colour layer, so a
+-- missing file only means the flat look of before.
+-------------------------------------------------------------------------------
+local MEDIA = "Interface\\AddOns\\Shockblessed\\Media\\"
+T.MEDIA = MEDIA
+-- true only for files that really ship in Media\ (sb_<key>.tga)
+T.ART = {
+    paper = true, rays = true, vignette = true, glow = true, card = true,
+    -- Kaladin's art (converted by convert_art.py)
+    frame = true, divider = true, icon = true, logo = true, bg = true, panel = true,
+    preset_raid = true, preset_dungeon = true,
+    hero_overview = true, hero_alt = true, hero_activities = true, hero_gear = true, hero_trinkets = true,
+    hero_consumables = true, hero_gold = true, hero_looks = true,
+    ring = true, slot = true, slotrune = true, trinkets = true, hover = true,
+    wheel = true, socket = true, socket_glow = true, socket_empty = true, hub = true,
+    cursor_ring = true, cursor_mark = true,
+}
+-- the ornate frame: file size, margin, corner size on a window / on a small panel
+T.FRAME = { 256, 64, 34, 22 }
+T.artLoaded = {}
+
+function T.ArtOn()
+    return not (ns.UI and ns.UI.Get and ns.UI.Get("art") == false)
+end
+
+-- A texture from Media\, or nil when the file is not shipped or art is off.
+function T.Art(parent, key, layer, sub, tile)
+    if not T.ART[key] or not T.ArtOn() then return nil end
+    local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
+    local ok
+    if tile then
+        ok = pcall(t.SetTexture, t, MEDIA .. "sb_" .. key, "REPEAT", "REPEAT")
+        if ok then
+            if t.SetHorizTile then pcall(t.SetHorizTile, t, true) end
+            if t.SetVertTile then pcall(t.SetVertTile, t, true) end
+        end
+    else
+        ok = pcall(t.SetTexture, t, MEDIA .. "sb_" .. key)
+    end
+    if not ok then t:Hide() T.artLoaded[key] = false return nil end
+    T.artLoaded[key] = true
+    return t
+end
+
+-- Nine-slice frame with an empty centre: file tw x th, margin m (file px),
+-- corner size cs on screen, pushed outward by inset.
+function T.Slice(frame, key, tw, th, m, cs, layer, sub, inset)
+    if not T.ART[key] or not T.ArtOn() then return nil end
+    local a, b, c, d = m / tw, 1 - m / tw, m / th, 1 - m / th
+    local uv = { { 0, a, 0, c }, { a, b, 0, c }, { b, 1, 0, c }, { 0, a, c, d }, false, { b, 1, c, d },
+                 { 0, a, d, 1 }, { a, b, d, 1 }, { b, 1, d, 1 } }
+    local g, t = { tex = {} }, {}
+    for i, q in ipairs(uv) do
+        if q then
+            local x = T.Art(frame, key, layer or "BORDER", sub or 6)
+            if not x then return nil end
+            x:SetTexCoord(q[1], q[2], q[3], q[4])
+            t[i] = x
+            g.tex[#g.tex + 1] = x
+        end
+    end
+    local o = inset or 0
+    t[1]:SetSize(cs, cs) t[1]:SetPoint("TOPLEFT", -o, o)
+    t[3]:SetSize(cs, cs) t[3]:SetPoint("TOPRIGHT", o, o)
+    t[7]:SetSize(cs, cs) t[7]:SetPoint("BOTTOMLEFT", -o, -o)
+    t[9]:SetSize(cs, cs) t[9]:SetPoint("BOTTOMRIGHT", o, -o)
+    t[2]:SetPoint("TOPLEFT", t[1], "TOPRIGHT")   t[2]:SetPoint("BOTTOMRIGHT", t[3], "BOTTOMLEFT")
+    t[8]:SetPoint("TOPLEFT", t[7], "TOPRIGHT")   t[8]:SetPoint("BOTTOMRIGHT", t[9], "BOTTOMLEFT")
+    t[4]:SetPoint("TOPLEFT", t[1], "BOTTOMLEFT") t[4]:SetPoint("BOTTOMRIGHT", t[7], "TOPRIGHT")
+    t[6]:SetPoint("TOPLEFT", t[3], "BOTTOMLEFT") t[6]:SetPoint("BOTTOMRIGHT", t[9], "TOPRIGHT")
+    function g:SetColor(col, al) for _, x in ipairs(self.tex) do x:SetVertexColor(col[1], col[2], col[3], al or 1) end end
+    function g:Show() for _, x in ipairs(self.tex) do x:Show() end end
+    function g:Hide() for _, x in ipairs(self.tex) do x:Hide() end end
+    function g:SetShown(v) if v then self:Show() else self:Hide() end end
+    return g
+end
+
+-- A soft light: always additive, always tinted.
+function T.Glow(frame, color, alpha, size, point, x, y, sub)
+    local t = T.Art(frame, "glow", "BACKGROUND", sub or -1)
+    if not t then return nil end
+    t:SetBlendMode("ADD")
+    t:SetVertexColor(color[1], color[2], color[3], alpha or 0.12)
+    t:SetSize(size or 200, size or 200)
+    t:SetPoint("CENTER", frame, point or "TOPRIGHT", x or 0, y or 0)
+    return t
+end
+
+-- An ornament line with a gem in the middle; falls back to a 1 px rule.
+-- Returns a frame: anchor its LEFT and RIGHT. The painted divider keeps its
+-- own colours; the middle piece is never stretched.
+function T.Divider(parent, color, alpha, height)
+    local f = CreateFrame("Frame", nil, parent)
+    height = height or 18
+    f:SetHeight(height)
+    local mid = T.Art(f, "divider", "ARTWORK", 0)
+    if mid then
+        local l, r = T.Art(f, "divider", "ARTWORK", 0), T.Art(f, "divider", "ARTWORK", 0)
+        local u0, u1 = 0.36, 0.64
+        mid:SetTexCoord(u0, u1, 0, 1)
+        mid:SetSize(height * (u1 - u0) * 512 / 64, height)
+        mid:SetPoint("CENTER")
+        l:SetTexCoord(0, u0, 0, 1)
+        l:SetPoint("TOPLEFT")
+        l:SetPoint("BOTTOMRIGHT", mid, "BOTTOMLEFT")
+        r:SetTexCoord(u1, 1, 0, 1)
+        r:SetPoint("TOPRIGHT")
+        r:SetPoint("BOTTOMLEFT", mid, "BOTTOMRIGHT")
+        for _, t in ipairs({ mid, l, r }) do t:SetAlpha(alpha or 0.9) end
+    else
+        local t = f:CreateTexture(nil, "ARTWORK")
+        t:SetPoint("LEFT")
+        t:SetPoint("RIGHT")
+        t:SetHeight(1)
+        color = color or C.bronze
+        t:SetColorTexture(color[1], color[2], color[3], (alpha or 0.7) * 0.5)
+    end
+    return f
+end
+
+-- The backdrop of a window or floating panel: paper, light rays, vignette.
+-- `frame` keeps its flat fill underneath.
+function T.Backdrop(frame, inset, opts)
+    opts = opts or {}
+    inset = inset or 4
+    local function place(t)
+        t:SetPoint("TOPLEFT", inset, -inset)
+        t:SetPoint("BOTTOMRIGHT", -inset, inset)
+    end
+    local out = {}
+    local bg = T.Art(frame, opts.image or "bg", "BACKGROUND", -7)
+    if bg then
+        place(bg)
+        bg:SetAlpha(opts.alpha or 1)
+        out.bg = bg
+        opts.vignette = opts.vignette or 0.3      -- the painting has its own
+    else
+        local paper = T.Art(frame, "paper", "BACKGROUND", -7, true)
+        if paper then place(paper) paper:SetAlpha(opts.alpha or 1) out.paper = paper end
+        if not opts.plain then
+            local rays = T.Art(frame, "rays", "BACKGROUND", -6)
+            if rays then
+                place(rays)
+                rays:SetVertexColor(C.goldL[1], C.goldL[2], C.goldL[3], opts.rays or 0.10)
+                out.rays = rays
+            end
+        end
+    end
+    local vig = T.Art(frame, "vignette", "BACKGROUND", -4)
+    if vig then place(vig) vig:SetAlpha(opts.vignette or 0.7) out.vignette = vig end
+    return out
+end
+
+-- The double frame of a window: dark bronze outside, bronze 1 px inside.
+function T.WindowFrame(frame)
+    T.Fill(frame, C.ink, 0.97, "BACKGROUND", -8)
+    T.Backdrop(frame, 4)
+    local inner = CreateFrame("Frame", nil, frame)
+    inner:SetPoint("TOPLEFT", 3, -3)
+    inner:SetPoint("BOTTOMRIGHT", -3, 3)
+    local F = T.FRAME
+    local slice = T.Slice(frame, "frame", F[1], F[1], F[2], F[3], "BORDER", 6, 2)
+    if not slice then
+        T.Border(frame, C.bronzeD, 1, 3, "BORDER")
+        T.Border(inner, C.bronze, 0.8, 1, "BORDER")
+    end
+    -- a soft lighter band at the top, like light on a desk
+    local band = frame:CreateTexture(nil, "BACKGROUND", nil, -5)
+    band:SetPoint("TOPLEFT", 4, -4)
+    band:SetPoint("TOPRIGHT", -4, -4)
+    band:SetHeight(140)
+    band:SetTexture(FLAT)
+    local ok = CreateColor and pcall(band.SetGradient, band, "VERTICAL",
+        CreateColor(C.ink[1], C.ink[2], C.ink[3], 0), CreateColor(C.panel2[1], C.panel2[2], C.panel2[3], 0.55))
+    if not ok then band:SetColorTexture(C.panel2[1], C.panel2[2], C.panel2[3], 0.25) end
+    return inner
+end
+
+-- A floating panel (pop-out stats, tracker, toast): translucent fill so the
+-- world shows through a little, paper, card frame.
+-- artAlpha: how solid the painted background is (default 0.9); the two layers
+-- together give the see-through amount (0.35 + 0.4 = about 60% solid).
+function T.FloatFrame(frame, alpha, artAlpha)
+    T.Fill(frame, C.ink, alpha or 0.86, "BACKGROUND", -8)
+    local bg = T.Art(frame, "panel", "BACKGROUND", -7)
+    if bg then
+        bg:SetAllPoints()
+        bg:SetAlpha(artAlpha or 0.9)
+    else
+        T.Backdrop(frame, 1, { plain = true, alpha = 0.55, vignette = 0.5 })
+    end
+    local F = T.FRAME
+    local slice = T.Slice(frame, "frame", F[1], F[1], F[2], F[4], "BORDER", 1, 2)
+    if not slice then T.Border(frame, C.bronze, 0.9) end
+    return slice
+end
+
+-- A banner: painted art on the left (its right half fades out in the file),
+-- title and one line to the right. Without sb_hero_<key> it is a plain strip.
+function T.Hero(parent, key, height, title, sub)
+    local f = CreateFrame("Frame", nil, parent)
+    height = height or 96
+    f:SetWidth(math.max(40, (parent.GetWidth and parent:GetWidth()) or 400))
+    f:SetHeight(height)
+    T.Fill(f, C.sunken, 0.92, "BACKGROUND", -2)
+    local x = 18
+    local art = CreateFrame("Frame", nil, f)
+    art:SetPoint("TOPLEFT", 2, -2)
+    art:SetPoint("BOTTOMLEFT", 2, 2)
+    art:SetWidth((height - 4) * 4)
+    local tex = T.Art(art, "hero_" .. tostring(key), "BACKGROUND", -5)
+    if tex then
+        tex:SetAllPoints()
+        f.art = art
+        x = math.floor(height * 2.2)
+    else
+        T.Glow(f, C.gold, 0.16, height * 3, "LEFT", 40, 0)
+    end
+    local top = CreateFrame("Frame", nil, f)
+    top:SetAllPoints()
+    top:SetFrameLevel(f:GetFrameLevel() + 3)
+    local F = T.FRAME
+    local slice = T.Slice(top, "frame", F[1], F[1], F[2], F[4], "BORDER", 1, 1)
+    if not slice then T.Border(top, C.bronze, 0.9) end
+    f.title = T.Text(top, "title")
+    f.title:SetPoint("TOPLEFT", x, -math.floor(height * 0.26))
+    f.title:SetText(title or "")
+    f.sub = T.Text(top, "body")
+    f.sub:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 1, -7)
+    f.sub:SetPoint("RIGHT", -18, 0)
+    f.sub:SetWordWrap(false)
+    f.sub:SetText(sub or "")
+    f.top = top
+    return f
+end
+
+-- Card-style surface for frames that are not T.Card: fill, sheen, cut-corner frame.
+function T.Surface(frame, fill, alpha, edge, glow)
+    local art = T.ART.paper and T.ArtOn()
+    T.Fill(frame, fill or C.panel, art and math.min(alpha or 0.92, 0.82) or (alpha or 0.92), "BACKGROUND", -2)
+    if glow then T.Glow(frame, glow, 0.14, 220, "TOPRIGHT", -40, -10) end
+    local slice = T.Slice(frame, "card", 64, 64, 16, 12, "BORDER", 1, 0)
+    if slice then slice:SetColor(edge or C.bronzeD, 1) return slice end
+    return T.Border(frame, edge or C.bronzeD, 1)
+end
+
+function T.Panel(frame, alpha)
+    T.Fill(frame, C.sunken, alpha or 0.85, "BACKGROUND", -2)
+    return T.Border(frame, C.bronzeD, 0.9)
+end
+
+-- A card: panel + heading (+ optional right-side meta text). Returns the
+-- frame; content goes below card.top (a y offset).
+function T.Card(parent, title, meta)
+    local f = CreateFrame("Frame", nil, parent)
+    -- a frame with one anchor and no width is not drawn at all: start with
+    -- the parent's width, callers narrow it with SetSize / SetWidth
+    f:SetWidth(math.max(40, (parent.GetWidth and parent:GetWidth()) or 400))
+    local art = T.ART.paper and T.ArtOn()
+    T.Fill(f, C.panel, art and 0.80 or 0.92, "BACKGROUND", -2)
+    if art then
+        -- light from above: the top of a card is a touch brighter
+        local sheen = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+        sheen:SetPoint("TOPLEFT", 1, -1)
+        sheen:SetPoint("TOPRIGHT", -1, -1)
+        sheen:SetHeight(64)
+        sheen:SetTexture(FLAT)
+        local p = C.panel2
+        local ok = CreateColor and pcall(sheen.SetGradient, sheen, "VERTICAL",
+            CreateColor(p[1], p[2], p[3], 0), CreateColor(p[1], p[2], p[3], 0.55))
+        if not ok then sheen:Hide() end
+    end
+    f.frame = T.Slice(f, "card", 64, 64, 16, 12, "BORDER", 1, 0)
+    if f.frame then f.frame:SetColor(C.bronzeD, 1) else T.Border(f, C.bronzeD, 1) end
+    f.title = T.Text(f, "card")
+    f.title:SetPoint("TOPLEFT", 12, -10)
+    f.title:SetText(title or "")
+    f.meta = T.Text(f, "meta")
+    f.meta:SetPoint("TOPRIGHT", -12, -12)
+    f.meta:SetJustifyH("RIGHT")
+    f.meta:SetText(meta or "")
+    local rule = T.Divider(f, C.bronze, 0.9, 16)
+    rule:SetPoint("LEFT", f, "TOPLEFT", 12, -32)
+    rule:SetPoint("RIGHT", f, "TOPRIGHT", -12, -32)
+    f.top = -40
+    return f
+end
+
+-------------------------------------------------------------------------------
+-- Buttons
+-------------------------------------------------------------------------------
+local STYLES = {
+    primary   = { fill = C.teal, fillA = 0.30, edge = C.teal, edgeA = 0.9, text = { 1, 1, 1 } },
+    secondary = { fill = C.panel2, fillA = 0.95, edge = C.bronze, edgeA = 0.8, text = C.tealL },
+    ghost     = { fill = C.panel2, fillA = 0.0, edge = C.bronze, edgeA = 0.0, text = C.tealL },
+    clay      = { fill = C.clay, fillA = 0.85, edge = C.clayL, edgeA = 0.9, text = C.cream },
+    warm      = { fill = C.warm2, fillA = 1, edge = C.warmE, edgeA = 1, text = C.cream },
+}
+
+function T.Button(parent, text, style, width, onClick, height)
+    local s = STYLES[style or "secondary"] or STYLES.secondary
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(height or 24)
+    b.bg = T.Fill(b, s.fill, s.fillA, "BACKGROUND")
+    b.edge = T.Border(b, s.edge, s.edgeA)
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(C.goldL[1], C.goldL[2], C.goldL[3], 0.08)
+    b.label = T.Text(b, "button")
+    b.label:SetPoint("CENTER")
+    b.label:SetText(text or "")
+    b.label:SetTextColor(s.text[1], s.text[2], s.text[3])
+    b.style = s
+    b:SetWidth(width or math.max(60, math.floor((b.label:GetStringWidth() or 40) + 24)))
+    if onClick then b:SetScript("OnClick", onClick) end
+    function b:SetText(t)
+        self.label:SetText(t)
+        if not width then self:SetWidth(math.max(60, math.floor((self.label:GetStringWidth() or 40) + 24))) end
+    end
+    function b:SetIcon(icon)
+        if not self.icon then
+            self.icon = self:CreateTexture(nil, "ARTWORK")
+            self.icon:SetSize(16, 16)
+            self.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        end
+        self.icon:SetTexture(icon)
+        self.icon:SetPoint("LEFT", 8, 0)
+        self.label:ClearAllPoints()
+        self.label:SetPoint("LEFT", self.icon, "RIGHT", 6, 0)
+        if not width then self:SetWidth(math.floor((self.label:GetStringWidth() or 40) + 42)) end
+    end
+    -- selected state for segmented choices and rail-like groups
+    function b:SetSelected(on)
+        if on then
+            self.bg:SetColorTexture(C.teal[1], C.teal[2], C.teal[3], 0.28)
+            self.edge:SetColor(C.teal, 0.9)
+            self.label:SetTextColor(1, 1, 1)
+        else
+            self.bg:SetColorTexture(s.fill[1], s.fill[2], s.fill[3], s.fillA)
+            self.edge:SetColor(s.edge, s.edgeA)
+            self.label:SetTextColor(s.text[1], s.text[2], s.text[3])
+        end
+    end
+    return b
+end
+
+-------------------------------------------------------------------------------
+-- Icons and tooltips
+-------------------------------------------------------------------------------
+function T.Icon(parent, size, icon)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(size, size)
+    T.Fill(f, { 0, 0, 0 }, 0.9, "BACKGROUND")
+    f.tex = f:CreateTexture(nil, "ARTWORK")
+    f.tex:SetPoint("TOPLEFT", 1, -1)
+    f.tex:SetPoint("BOTTOMRIGHT", -1, 1)
+    f.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    if icon then f.tex:SetTexture(type(icon) == "string" and not icon:find("\\") and ("Interface\\Icons\\" .. icon) or icon) end
+    f.edge = T.Border(f, C.bronze, 0.9, 1, "OVERLAY")
+    function f:SetIcon(i) self.tex:SetTexture(i) end
+    function f:SetEdge(c, a) self.edge:SetColor(c or C.bronze, a or 0.9) end
+    return f
+end
+
+-- title and body may be functions, evaluated on hover
+function T.Tip(frame, title, body)
+    frame:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        local t = type(title) == "function" and title(self) or title
+        local b = type(body) == "function" and body(self) or body
+        GameTooltip:SetText(t or "", C.heading[1], C.heading[2], C.heading[3])
+        if b and b ~= "" then GameTooltip:AddLine(b, C.text[1], C.text[2], C.text[3], true) end
+        GameTooltip:Show()
+    end)
+    frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-------------------------------------------------------------------------------
+-- Bars
+-------------------------------------------------------------------------------
+-- A horizontal bar 0..max with an optional cap line.
+function T.Bar(parent, height)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetHeight(height or 8)
+    T.Fill(f, C.sunken, 1, "BACKGROUND")
+    T.Border(f, C.bronzeD, 1)
+    f.fill = f:CreateTexture(nil, "ARTWORK")
+    f.fill:SetPoint("TOPLEFT", 1, -1)
+    f.fill:SetPoint("BOTTOMLEFT", 1, 1)
+    f.fill:SetColorTexture(C.teal[1], C.teal[2], C.teal[3], 0.9)
+    f.cap = f:CreateTexture(nil, "OVERLAY")
+    f.cap:SetWidth(2)
+    f.cap:SetPoint("TOP", 0, 2)
+    f.cap:SetPoint("BOTTOM", 0, -2)
+    f.cap:SetColorTexture(C.goldL[1], C.goldL[2], C.goldL[3], 1)
+    f.cap:Hide()
+    -- value, max (bar length), cap (marker), colour
+    function f:Set(value, max, cap, color)
+        local w = (self:GetWidth() or 100) - 2
+        max = (max and max > 0) and max or 1
+        local frac = math.min(1, math.max(0, (value or 0) / max))
+        self.fill:SetWidth(math.max(1, w * frac))
+        self.fill:SetShown(frac > 0)
+        color = color or C.teal
+        self.fill:SetColorTexture(color[1], color[2], color[3], 0.9)
+        if cap then
+            self.cap:ClearAllPoints()
+            local x = 1 + w * math.min(1, cap / max)
+            self.cap:SetPoint("TOP", self, "TOPLEFT", x, 2)
+            self.cap:SetPoint("BOTTOM", self, "BOTTOMLEFT", x, -2)
+            self.cap:Show()
+        else
+            self.cap:Hide()
+        end
+    end
+    return f
+end
+
+-------------------------------------------------------------------------------
+-- Settings controls. Each takes get() and set(value) and exposes :Refresh().
+-------------------------------------------------------------------------------
+function T.Check(parent, label, get, set, tip)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(22)
+    local box = CreateFrame("Frame", nil, b)
+    box:SetSize(16, 16)
+    box:SetPoint("LEFT", 0, 0)
+    T.Fill(box, C.sunken, 1)
+    T.Border(box, C.bronze, 0.9)
+    b.mark = box:CreateTexture(nil, "ARTWORK")
+    b.mark:SetPoint("TOPLEFT", 3, -3)
+    b.mark:SetPoint("BOTTOMRIGHT", -3, 3)
+    b.mark:SetColorTexture(C.teal[1], C.teal[2], C.teal[3], 1)
+    b.label = T.Text(b, "body")
+    b.label:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    b.label:SetText(label)
+    b:SetWidth(math.floor((b.label:GetStringWidth() or 100) + 30))
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(C.goldL[1], C.goldL[2], C.goldL[3], 0.05)
+    function b:Refresh() self.mark:SetShown(get() and true or false) end
+    b:SetScript("OnClick", function(self)
+        set(not get())
+        self:Refresh()
+    end)
+    if tip then T.Tip(b, label, tip) end
+    b:Refresh()
+    return b
+end
+
+-- options = { { value = "...", text = "..." }, ... }
+function T.Choice(parent, label, options, get, set, tip)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetHeight(24)
+    f.label = T.Text(f, "body")
+    f.label:SetPoint("LEFT", 0, 0)
+    f.label:SetText(label)
+    f.buttons = {}
+    local prev
+    for i, o in ipairs(options) do
+        local b = T.Button(f, o.text, "secondary", nil, function()
+            set(o.value)
+            f:Refresh()
+        end, 22)
+        b.value = o.value
+        if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+        else b:SetPoint("LEFT", f.label, "RIGHT", 12, 0) end
+        prev = b
+        f.buttons[i] = b
+    end
+    f:SetWidth(400)
+    function f:Refresh()
+        local v = get()
+        for _, b in ipairs(self.buttons) do b:SetSelected(b.value == v) end
+    end
+    if tip then T.Tip(f, label, tip) end
+    f:EnableMouse(true)
+    f:Refresh()
+    return f
+end
+
+function T.Stepper(parent, label, get, set, lo, hi, step, fmt)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(400, 24)
+    f.label = T.Text(f, "body")
+    f.label:SetPoint("LEFT", 0, 0)
+    f.label:SetText(label)
+    local minus = T.Button(f, "-", "secondary", 22, nil, 22)
+    minus:SetPoint("LEFT", f.label, "RIGHT", 12, 0)
+    f.value = T.Text(f, "number")
+    f.value:SetWidth(54)
+    f.value:SetJustifyH("CENTER")
+    f.value:SetPoint("LEFT", minus, "RIGHT", 2, 0)
+    local plus = T.Button(f, "+", "secondary", 22, nil, 22)
+    plus:SetPoint("LEFT", f.value, "RIGHT", 2, 0)
+    local function round(v) return math.floor(v / step + 0.5) * step end
+    function f:Refresh()
+        local v = get() or lo
+        self.value:SetText(fmt and fmt(v) or tostring(v))
+    end
+    minus:SetScript("OnClick", function() set(math.max(lo, round((get() or lo) - step))); f:Refresh() end)
+    plus:SetScript("OnClick", function() set(math.min(hi, round((get() or lo) + step))); f:Refresh() end)
+    f:Refresh()
+    return f
+end
+
+-- Lays controls out top to bottom from (x, y) in `parent`; returns the next y.
+function T.Stack(parent, list, x, y, gap)
+    for _, w in ipairs(list) do
+        w:ClearAllPoints()
+        w:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+        y = y - (w:GetHeight() or 22) - (gap or 6)
+    end
+    return y
+end

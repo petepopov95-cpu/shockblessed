@@ -1,0 +1,20 @@
+Shockblessed / RXP folder
+=========================
+
+The guide files in RXP\Guides\ come from RestedXP Guides v4.11.43
+(https://www.curseforge.com/wow/addons/rxp-guides, (c) RestedXP), licensed
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+(see RXP\LICENSE in this folder).
+
+Changes made for Shockblessed:
+  * Forever-0.5.lua (Soulforge Set Guide, Parts 1-4) and
+    Classic-Attunements.lua (attunements and dungeon keys): the locale check
+    on each file's first line was removed and RXPGuides.RegisterGuide was
+    replaced by Shockblessed's runner (ns.RXPLite.Register). The guide text
+    itself is unchanged.
+  * RXPLite.lua reads RestedXP's guide format with its own parser and step
+    tracking. Its Applies() follows the logic of RestedXP's applies() in
+    GuideLoader.lua.
+
+Shockblessed is a personal, non-commercial addon. If it is ever shared, this
+folder stays under CC BY-NC-SA 4.0 with this notice.

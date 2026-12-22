@@ -1,0 +1,62 @@
+## Interface: 16001
+## Title: Shockblessed
+## Notes: Shockadin helper: nameplate overlays, Revelation proc icon, consumables ring, live stats, activity planner with RestedXP guides, gearing guide.
+## Author: Kaladin-Shockblessed
+## Version: 1.3.0
+## OptionalDeps: ForeverGuide, Auctionator, EllesmereUI
+## IconTexture: Interface\AddOns\Shockblessed\Media\sb_icon
+## SavedVariables: ShockblessedDB
+## SavedVariablesPerCharacter: ShockblessedCharDB
+
+Libs\LibStub.lua
+Libs\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0.lua
+Libs\AceGUI-3.0\AceGUI-3.0.lua
+Libs\AceGUI-3.0\widgets\AceGUIContainer-Frame.lua
+Libs\AceGUI-3.0\widgets\AceGUIContainer-InlineGroup.lua
+Libs\AceGUI-3.0\widgets\AceGUIContainer-ScrollFrame.lua
+Libs\AceGUI-3.0\widgets\AceGUIContainer-SimpleGroup.lua
+Libs\AceGUI-3.0\widgets\AceGUIContainer-TabGroup.lua
+Libs\AceGUI-3.0\widgets\AceGUIWidget-Button.lua
+Libs\AceGUI-3.0\widgets\AceGUIWidget-CheckBox.lua
+Libs\AceGUI-3.0\widgets\AceGUIWidget-Heading.lua
+Libs\AceGUI-3.0\widgets\AceGUIWidget-Icon.lua
+Libs\AceGUI-3.0\widgets\AceGUIWidget-InteractiveLabel.lua
+Libs\AceGUI-3.0\widgets\AceGUIWidget-Label.lua
+Core.lua
+Theme.lua
+FG.lua
+SpellData.lua
+Plates.lua
+Procs.lua
+Dashboard.lua
+StatDash.lua
+Settings.lua
+MinimapButton.lua
+GuideData.lua
+GearData.lua
+GearDrops.lua
+RoadmapData.lua
+GoldData.lua
+Pages.lua
+Trinkets.lua
+CharacterIlvl.lua
+Guide.lua
+CharacterModel.lua
+CharacterTab.lua
+GearPresets.lua
+Sheet.lua
+LooksData.lua
+Looks.lua
+ConsumableData.lua
+Consumables.lua
+ConsumablesRing.lua
+ConsumablesPanel.lua
+Macros.lua
+SpellIcons.lua
+UISkin.lua
+RXP\RXPLite.lua
+RXP\Guides\Forever-0.5.lua
+RXP\Guides\Classic-Attunements.lua
+Planner.lua
