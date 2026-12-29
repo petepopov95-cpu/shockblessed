@@ -118,6 +118,7 @@ local DEFAULTS = {
     dim = 0.5,
     view = {},            -- [mode][part] = "show" | "dim" | "hide": your own choices
     extra = {},           -- frame names you added to "Guide and other addons"
+    keep = {},            -- frame names that never fade (one button of a hidden bar, say)
 }
 
 local FADE_OUT, FADE_IN = 0.35, 0.2
@@ -189,8 +190,16 @@ local Release
 -- Finds the frames of every part. Out of a fight only (new frames do not
 -- appear in one, and the pass over the global table is not free).
 local byPrefix, wantScan = {}, true
+local apart = {}                    -- kept frames told to ignore the alpha of what they sit in
 local function Resolve()
     lastResolve = GetTime()
+    -- frames the author pinned: never in a list, and free of their parent's fading
+    local keep = {}
+    for name in pairs(DB().keep or {}) do
+        local f = rawget(_G, name)
+        if Fadable(f) then keep[f] = true end
+    end
+    local all = {}
     if wantScan then
         wantScan = false
         local prefixes = {}
@@ -205,7 +214,7 @@ local function Resolve()
     for _, el in ipairs(ELEMENTS) do
         local set, list = {}, {}
         local function Add(f)
-            if Fadable(f) and not set[f] then set[f] = true; list[#list + 1] = f end
+            if Fadable(f) and not set[f] and not keep[f] then set[f] = true; all[f] = true; list[#list + 1] = f end
         end
         local names = el.frames
         if el.extra then
@@ -237,6 +246,19 @@ local function Resolve()
         el.saved = el.saved or {}
         el.cur = el.cur or 1
         el.goal = el.goal or 1
+    end
+    -- A pinned frame inside a faded one (a button of a bar) would fade with it:
+    -- it is told to ignore its parent's alpha. Out of a fight only, like all of this.
+    for f in pairs(keep) do
+        if not apart[f] and type(f.SetIgnoreParentAlpha) == "function" and HasAncestorIn(f, all) then
+            if pcall(f.SetIgnoreParentAlpha, f, true) then apart[f] = true end
+        end
+    end
+    for f in pairs(apart) do
+        if not keep[f] then
+            pcall(f.SetIgnoreParentAlpha, f, false)
+            apart[f] = nil
+        end
     end
 end
 
@@ -785,7 +807,8 @@ local function BuildPanel()
     note:SetPoint("TOPLEFT", 16, y - 6)
     note:SetWidth(width - 32)
     note:SetText("Click a cell to change it. Nameplates and what Shockblessed draws for a fight are never hidden. "
-        .. "The chat can only be shown or hidden. To add a frame of another addon: point at it and type /sb modes frame.")
+        .. "The chat can only be shown or hidden. To keep one button visible always: point at it and type /sb modes keep. "
+        .. "To add a frame of another addon: point at it and type /sb modes frame.")
     y = y - 6 - 30
     local reset = T.Button(panel, "As it came", "secondary", nil, function()
         ns:SetOption("modes.view", {})
@@ -835,11 +858,16 @@ M.onInit = function()
     end
     if type(db.modes.view) ~= "table" then db.modes.view = {} end
     if type(db.modes.extra) ~= "table" then db.modes.extra = {} end
+    if type(db.modes.keep) ~= "table" then db.modes.keep = {} end
 end
 
 M.onOptionChanged = function(path)
     if not path:find("^modes") then return end
-    if path == "modes.extra" and not InCombatLockdown() then pcall(Resolve) end      -- else within five seconds of the fight ending
+    if path == "modes.extra" or path == "modes.keep" then
+        lastResolve = -100                          -- in a fight: done as soon as it ends
+        if not InCombatLockdown() then pcall(Resolve) end
+    end
+    if false then end      -- else within five seconds of the fight ending
     if path == "modes.enabled" and DB().enabled then errors, stopped = 0, false end
     Now()
     if panel and panel:IsShown() then panel.Refresh() end
@@ -894,7 +922,7 @@ end
 
 M.slash = {
     modes = {
-        desc = "scene modes: (nothing) opens the table; on, off, peek alt|ctrl|shift|off, frame, add <name>, remove <name>, look <mode>, test, reset",
+        desc = "scene modes: (nothing) opens the table; on, off, peek alt|ctrl|shift|off, keep (the button under the pointer stays visible), unkeep, frame, add <name>, remove <name>, look <mode>, test, reset",
         run = function(args)
             local a, b = (args or ""):match("^%s*(%S*)%s*(%S*)")
             a = a:lower()
@@ -919,6 +947,24 @@ M.slash = {
                 ns:NotifyOption("modes.extra", extra)
                 return ns:Print(b .. (a == "add" and " now follows \"Guide and other addons\"" or " is left alone again"))
             end
+            if a == "keep" or a == "unkeep" then
+                if b == "" then
+                    -- no name: the innermost named frame under the pointer
+                    b = FramesUnderPointer()[1] or ""
+                    if b == "" then return ns:Print("point at the button first, or give its name: /sb modes " .. a .. " <name>") end
+                end
+                if a == "keep" and not Fadable(rawget(_G, b)) then return ns:Print("there is no frame called " .. b) end
+                local keep = DB().keep
+                if a == "unkeep" and not keep[b] then
+                    local names = {}
+                    for n in pairs(keep) do names[#names + 1] = n end
+                    return ns:Print(b .. " is not kept. Kept now: " .. (#names > 0 and table.concat(names, ", ") or "nothing"))
+                end
+                keep[b] = a == "keep" and true or nil
+                ns:NotifyOption("modes.keep", keep)
+                return ns:Print(b .. (a == "keep" and " now stays visible in every mode" or " fades with its bar again")
+                    .. (InCombatLockdown() and " (from the end of this fight)" or ""))
+            end
             if a == "look" then
                 b = b:lower()
                 if not MODE_TEXT[b] then
@@ -938,7 +984,7 @@ M.slash = {
                 return ns:Print("modes: every part as it came")
             end
             local v = ns:ParseToggle(args)
-            if v == nil then return ns:Print("/sb modes, then: on, off, peek, frame, add, remove, look, test or reset") end
+            if v == nil then return ns:Print("/sb modes, then: on, off, peek, keep, unkeep, frame, add, remove, look, test or reset") end
             ns:SetOption("modes.enabled", v)
             ns:Print("modes " .. (v and "on" or "off: nothing is hidden or dimmed"))
         end,
@@ -958,6 +1004,9 @@ M.dump = function()
             el.holding and (":%.2f"):format(el.cur) or "")
     end
     out[#out + 1] = "frames found: " .. table.concat(parts, " ")
+    local kept = {}
+    for n in pairs(db.keep or {}) do kept[#kept + 1] = n .. (apart[rawget(_G, n) or 0] and "" or "(top level or not found)") end
+    out[#out + 1] = "kept visible: " .. (#kept > 0 and table.concat(kept, ", ") or "nothing")
     return out
 end
 
