@@ -122,6 +122,8 @@ local DEFAULTS = {
     view = {},            -- [mode][part] = "show" | "dim" | "hide": your own choices
     extra = {},           -- frame names you added to "Guide and other addons"
     keep = {},            -- frame names that never fade (one button of a hidden bar, say)
+    move = true,          -- frames with a fight place go there when a fight starts
+    places = {},          -- [frame name] = { x, y }: the middle of the frame in a fight, or false: stays put
 }
 
 local FADE_OUT, FADE_IN = 0.35, 0.2
@@ -481,6 +483,151 @@ local function Peeking(now)
     return now - peekSince >= PEEK_HOLD
 end
 
+-------------------------------------------------------------------------------
+-- Fight places (the author, 29 Dec: "when we go to combat can we dynamically
+-- move as we change mode? put the char HP on much more left where the chat is
+-- now and same for target etc"). Moving a unit frame is refused once a fight
+-- is on, so it is done in the instant the fight is announced
+-- (PLAYER_REGEN_DISABLED, when the client still allows it) and undone after.
+-- Nothing is written into the other addon's settings: only the frame's anchor
+-- changes, and a reload puts it where its own addon keeps it.
+-------------------------------------------------------------------------------
+local PLACED = {
+    { name = "EllesmereUIUnitFrames_Player", text = "You" },
+    { name = "EllesmereUIUnitFrames_Target", text = "Target" },
+    { name = "EllesmereUIUnitFrames_TargetTarget", text = "Target's target" },
+}
+local moved, arranging = false, false
+local home = {}                     -- frame -> its own anchors, while it is at its fight place
+local handles = {}
+local moveNote = "not tried yet"
+
+local function Ratio(f)
+    local a, b = UIParent:GetEffectiveScale(), f:GetEffectiveScale()
+    if type(a) ~= "number" or type(b) ~= "number" or b <= 0 then return 1 end
+    return a / b
+end
+
+-- the names that have a fight place: the three above and any the author added
+local function PlacedNames()
+    local out, seen = {}, {}
+    for _, p in ipairs(PLACED) do out[#out + 1] = p.name; seen[p.name] = true end
+    for name in pairs(DB().places) do
+        if not seen[name] then out[#out + 1] = name end
+    end
+    return out
+end
+
+-- Where a frame goes when the author has not chosen: the chat's own rectangle.
+local function DefaultPlace(name)
+    local w, h = UIParent:GetWidth() or 1920, UIParent:GetHeight() or 1080
+    local left, bottom, cw, ch = w * 0.06, h * 0.03, w * 0.21, h * 0.52
+    local chat = rawget(_G, "ChatFrame1")
+    if chat and chat.GetLeft and chat:GetLeft() and chat:GetBottom() and (chat:GetWidth() or 0) > 50 then
+        local k = 1 / Ratio(chat)
+        left, bottom, cw, ch = chat:GetLeft() * k, chat:GetBottom() * k, chat:GetWidth() * k, chat:GetHeight() * k
+    end
+    local x, y = left + cw * 0.55, bottom + ch * 0.62
+    if name == PLACED[1].name then return x, y end
+    if name == PLACED[2].name then return x, y - 78 end
+    if name == PLACED[3].name then return x, y - 140 end
+    return nil
+end
+
+local function PlaceOf(name)
+    local own = DB().places[name]
+    if own == false then return nil end
+    if type(own) == "table" and tonumber(own[1]) and tonumber(own[2]) then return own[1], own[2] end
+    return DefaultPlace(name)
+end
+
+local function SendTo(f, x, y)
+    local k = Ratio(f)
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * k, y * k)
+end
+
+-- to = true: every placed frame to its fight place; false: back where its addon had it
+local function Move(to)
+    if InCombatLockdown() then moveNote = "refused: the fight was already on"; return false end
+    local n = 0
+    for _, name in ipairs(PlacedNames()) do
+        local f = rawget(_G, name)
+        if Fadable(f) and f.SetPoint and f.GetPoint then
+            local ok, err = pcall(function()
+                if to then
+                    local x, y = PlaceOf(name)
+                    if not x then return end
+                    if not home[f] then
+                        local pts = {}
+                        for i = 1, f:GetNumPoints() or 0 do pts[i] = { f:GetPoint(i) } end
+                        if #pts == 0 then return end
+                        home[f] = pts
+                    end
+                    SendTo(f, x, y)
+                    n = n + 1
+                elseif home[f] then
+                    f:ClearAllPoints()
+                    for _, pt in ipairs(home[f]) do f:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5]) end
+                    home[f] = nil
+                    n = n + 1
+                end
+            end)
+            if not ok then ns:Diag("modes.move.error", name .. ": " .. tostring(err)) end
+        end
+    end
+    moved = to
+    moveNote = (to and "moved " or "put back ") .. n
+    ns:Diag("modes.move", moveNote)
+    return true
+end
+
+-- Arranging: a handle over each placed frame, dragged to where it should be in a fight.
+local function Handle(name)
+    local h = handles[name]
+    if h then return h end
+    h = CreateFrame("Frame", nil, UIParent)
+    h:SetFrameStrata("DIALOG")
+    h:SetMovable(true); h:EnableMouse(true); h:SetClampedToScreen(true)
+    h:RegisterForDrag("LeftButton")
+    h.bg = h:CreateTexture(nil, "BACKGROUND"); h.bg:SetAllPoints(); h.bg:SetColorTexture(0.2, 0.6, 1, 0.35)
+    h.text = h:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); h.text:SetPoint("CENTER")
+    h.Dropped = function(self)
+        self:StopMovingOrSizing()
+        local x, y = self:GetCenter()
+        if not x then return end
+        DB().places[name] = { math.floor(x + 0.5), math.floor(y + 0.5) }
+        local f = rawget(_G, name)
+        if f and home[f] and not InCombatLockdown() then pcall(SendTo, f, x, y) end
+    end
+    h:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    h:SetScript("OnDragStop", h.Dropped)
+    handles[name] = h
+    return h
+end
+
+local function Arrange(on)
+    if on and InCombatLockdown() then return false end
+    arranging = on and true or false
+    if arranging and not moved then Move(true) end
+    for _, name in ipairs(PlacedNames()) do
+        local f = rawget(_G, name)
+        local x, y = PlaceOf(name)
+        if arranging and x and Fadable(f) then
+            local h, k = Handle(name), 1 / Ratio(f)
+            h:SetSize(math.max(60, (f:GetWidth() or 100) * k), math.max(24, (f:GetHeight() or 40) * k))
+            h:ClearAllPoints(); h:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+            local text = name
+            for _, p in ipairs(PLACED) do if p.name == name then text = p.text end end
+            h.text:SetText(text .. ": drag")
+            h:Show()
+        elseif handles[name] then
+            handles[name]:Hide()
+        end
+    end
+    return true
+end
+
 -- Decides the mode and what every part should be. Cheap; runs ten times a
 -- second and at once on the events that matter.
 local function Evaluate()
@@ -506,6 +653,12 @@ local function Evaluate()
         end
         el.goal = v == "hide" and 0 or v == "dim" and dim or 1
     end
+    if arranging and InCombatLockdown() then
+        arranging = false
+        for _, h in pairs(handles) do h:Hide() end           -- our own frames: allowed in a fight
+    end
+    local want = (on and db.move ~= false and scene == "combat") or arranging
+    if want ~= moved and not InCombatLockdown() then Move(want) end
     if was ~= scene and panel and panel:IsShown() then panel.Refresh() end
 end
 
@@ -687,6 +840,7 @@ local function Stop(err)
     ns:Diag("modes.stopped", tostring(err))
     pcall(ReleaseAll)
     pcall(ChatSwitch, false)
+    pcall(Move, false)
 end
 
 local sincePoll = 0
@@ -934,7 +1088,7 @@ end
 
 M.slash = {
     modes = {
-        desc = "scene modes: (nothing) opens the table; on, off, peek alt|ctrl|shift|off, keep (the button under the pointer stays visible), unkeep, frame, add <name>, remove <name>, look <mode>, test, reset",
+        desc = "scene modes: (nothing) opens the table; on, off, peek alt|ctrl|shift|off, keep (the button under the pointer stays visible), unkeep, frame, add <name>, remove <name>, look <mode>, place (drag where frames go in a fight; place on|off|reset|add|remove), test, reset",
         run = function(args)
             local a, b = (args or ""):match("^%s*(%S*)%s*(%S*)")
             a = a:lower()
@@ -977,6 +1131,46 @@ M.slash = {
                 return ns:Print(b .. (a == "keep" and " now stays visible in every mode" or " fades with its bar again")
                     .. (InCombatLockdown() and " (from the end of this fight)" or ""))
             end
+            if a == "place" then
+                b = b:lower()
+                if b == "on" or b == "off" then
+                    ns:SetOption("modes.move", b == "on")
+                    Now()
+                    return ns:Print(b == "on" and "frames go to their fight places when a fight starts"
+                        or "frames stay where they are in a fight")
+                end
+                if b == "reset" then
+                    ns:SetOption("modes.places", {})
+                    if moved and not InCombatLockdown() then Move(false); Now() end
+                    if arranging then Arrange(true) end
+                    return ns:Print("fight places as they came: you and your target where the chat is")
+                end
+                if b == "add" or b == "remove" then
+                    local name = (args or ""):match("^%s*%S+%s+%S+%s+(%S+)") or FramesUnderPointer()[1]
+                    if not name then return ns:Print("point at the frame, or give its name: /sb modes place " .. b .. " <name>") end
+                    local f = rawget(_G, name)
+                    if b == "add" then
+                        if not Fadable(f) or not f.GetCenter then return ns:Print("there is no frame called " .. name) end
+                        if InCombatLockdown() then return ns:Print("after the fight") end
+                        local x, y = f:GetCenter()
+                        if not x then return ns:Print(name .. " has no place of its own to start from") end
+                        local k = 1 / Ratio(f)
+                        DB().places[name] = { math.floor(x * k + 0.5), math.floor(y * k + 0.5) }
+                        Arrange(true); Now()
+                        return ns:Print(name .. " has a fight place now: drag its blue handle, then /sb modes place")
+                    end
+                    if f and home[f] and not InCombatLockdown() then Move(false) end
+                    DB().places[name] = nil
+                    for _, p in ipairs(PLACED) do if p.name == name then DB().places[name] = false end end
+                    if arranging then Arrange(true) end
+                    Now()
+                    return ns:Print(name .. " stays where it is in a fight")
+                end
+                if InCombatLockdown() then return ns:Print("fight places can be arranged after the fight") end
+                Arrange(not arranging); Now()
+                return ns:Print(arranging and "fight places: drag the blue handles to where each frame should be in a fight, then /sb modes place again"
+                    or "fight places saved; the frames are back where they live")
+            end
             if a == "look" then
                 b = b:lower()
                 if not MODE_TEXT[b] then
@@ -1016,6 +1210,12 @@ M.dump = function()
             el.holding and (":%.2f"):format(el.cur) or "")
     end
     out[#out + 1] = "frames found: " .. table.concat(parts, " ")
+    local places = {}
+    for _, name in ipairs(PlacedNames()) do
+        local x, y = PlaceOf(name)
+        places[#places + 1] = ("%s=%s"):format(name, x and ("%d,%d"):format(x, y) or "stays")
+    end
+    out[#out + 1] = ("fight places: move=%s moved=%s last=%s; %s"):format(tostring(db.move), tostring(moved), moveNote, table.concat(places, " "))
     local kept = {}
     for n in pairs(db.keep or {}) do kept[#kept + 1] = n .. (apart[rawget(_G, n) or 0] and "" or "(top level or not found)") end
     out[#out + 1] = "kept visible: " .. (#kept > 0 and table.concat(kept, ", ") or "nothing")
@@ -1023,6 +1223,6 @@ M.dump = function()
 end
 
 -- for the tests
-M._ = { Tick = Tick, Evaluate = Evaluate, Resolve = Resolve, Elements = ELEMENTS, Kinds = KINDS }
+M._ = { Moved = function() return moved end, Handles = handles, Tick = Tick, Evaluate = Evaluate, Resolve = Resolve, Elements = ELEMENTS, Kinds = KINDS }
 
 ns:RegisterModule("Modes", M)
