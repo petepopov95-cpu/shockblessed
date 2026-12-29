@@ -31,7 +31,11 @@ M.looks = LOOKS
 local SIZE = 120                -- on a screen 1080 units high
 local HOLLOW = 0.30             -- the hollow's middle, as a share of the crescent's height below its top edge
 local BODY = 0.17               -- the pouch itself sits this share of the picture below its middle (light rises above)
-local DEFAULTS = { enabled = true, size = 1, x = 0, y = 0 }
+-- On the belt (the author, 29 Dec): a small pouch at the hip, in the effects' own frame of
+-- reference (Effects.lua: 256 units, the body 155 of them, its middle at the frame's middle),
+-- so it keeps its place and share of the body as the camera moves in and out.
+local BELT = { side = 40, x = -24, y = -14 }
+local DEFAULTS = { enabled = true, size = 1, x = 0, y = 0, where = "belt" }
 
 local frame, base
 local scale = 1                 -- what UnitPowerPercent counts in: 0..1, or 0..100
@@ -119,8 +123,24 @@ local function Place()
     local k = (tonumber(UIParent:GetHeight()) or 1080) / 1080
     if not (k > 0.3 and k < 3) then k = 1 end
     local side = SIZE * k * (db.size or 1)
-    frame:SetSize(side, side)
     frame:ClearAllPoints()
+    frame:SetScale(1)
+    local body = _G.ShockblessedEffects
+    if db.where ~= "crescent" and body then
+        local s = tonumber(body:GetScale()) or 1
+        if not (s > 0) then s = 1 end
+        M.bodyScale = s
+        side = BELT.side * (db.size or 1)
+        frame:SetScale(s)
+        frame:SetSize(side, side)
+        frame:SetPoint("CENTER", body, "CENTER", BELT.x + (db.x or 0), BELT.y + BODY * side + (db.y or 0))
+        frame:SetFrameStrata("MEDIUM")
+        M.where = "on the belt"
+        frame:SetShown(db.enabled ~= false and (ns.Plain(UnitPowerMax("player", MANA)) or 1) ~= 0)
+        return
+    end
+    frame:SetFrameStrata("LOW")
+    frame:SetSize(side, side)
     local bar = _G.ShockblessedDashboard
     local crescent = bar and ns.db.dashboard and ns.db.dashboard.shape ~= "rows"
     local h = crescent and tonumber(bar:GetHeight()) or 0
@@ -135,6 +155,8 @@ local function Place()
     end
     frame:SetShown(db.enabled ~= false and (ns.Plain(UnitPowerMax("player", MANA)) or 1) ~= 0)
 end
+
+M.Place = Place
 
 local function Layer(file, level)
     local t = frame:CreateTexture(nil, "ARTWORK", nil, level)
@@ -164,6 +186,9 @@ local function Build()
         since = since + dt
         if since < 0.25 then return end
         since = 0
+        -- the body's frame is resized with the camera (outside fights): follow it
+        local body = _G.ShockblessedEffects
+        if M.where == "on the belt" and body and body:GetScale() ~= M.bodyScale then pcall(M.Place) end
         pcall(Update)
     end)
     Place()
@@ -175,6 +200,9 @@ M.onInit = function()
     if type(db.mana) ~= "table" then db.mana = {} end
     for k, v in pairs(DEFAULTS) do
         if db.mana[k] == nil then db.mana[k] = v end
+    end
+    if not db.mana.belt then                    -- once: the pouch moves from the crescent to the belt, at its own size
+        db.mana.belt, db.mana.where, db.mana.size, db.mana.x, db.mana.y = true, "belt", 1, 0, 0
     end
 end
 
@@ -208,7 +236,7 @@ end
 
 M.slash = {
     mana = {
-        desc = "the mana pouch: on, off, size 0.5-2, move <right> <up>, test <percent>",
+        desc = "the mana pouch: on, off, where belt|crescent, size 0.5-2, move <right> <up>, test <percent>",
         run = function(args)
             local a, b, c = (args or ""):lower():match("^%s*(%S*)%s*(%S*)%s*(%S*)")
             local db = DB()
@@ -216,6 +244,8 @@ M.slash = {
                 db.size = math.min(2, math.max(0.5, tonumber(b)))
             elseif a == "move" and tonumber(b) then
                 db.x, db.y = tonumber(b), tonumber(c) or 0
+            elseif a == "where" and (b == "belt" or b == "crescent") then
+                db.where, db.x, db.y = b, 0, 0
             elseif a == "test" and tonumber(b) then
                 ns:Print("mana pouch shown at " .. b .. "% for four seconds")
                 return Test(tonumber(b))
