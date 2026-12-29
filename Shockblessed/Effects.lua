@@ -84,6 +84,7 @@ end
 -- Looking down also brings everything closer to the middle of the screen, where the camera's own
 -- turning point is: your feet lie right under it from straight above. The same number says by how
 -- much: 1 for the low camera the places were made for, 0 from straight above.
+local TOP = 78
 local AURA = { aura = true }
 local function Look()
     local tall = Tall(AURA)
@@ -397,7 +398,10 @@ local function Fit()
     for _, f in ipairs({ root, show, wrath }) do
         f:SetScale(scale)
         f:ClearAllPoints()
-        f:SetPoint("CENTER", UIParent, "CENTER", 0, y * Look())
+        -- From straight above you do not stand on the middle of the screen but a fixed stretch above
+        -- it (seen in Petar's screenshots, 29 Dec; why is not known: `top`, in screen units).
+        local look = math.min(1, Look())
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, y * look + (db.top or TOP) / scale * (1 - look))
     end
 end
 
@@ -755,7 +759,7 @@ end
 
 M.slash = {
     fx = {
-        desc = "seal and proc effects: on, off, sharp on|off, round 1-2.6, autoround on|off (experiment), test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
+        desc = "seal and proc effects: on, off, sharp on|off, round 1-2.6, top <number>, autoround on|off (experiment), test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
             if a == "sharp" then
@@ -779,6 +783,13 @@ M.slash = {
                 M.pitch = nil
                 if not InCombatLockdown() then pcall(Resize, 1, 0) end
                 return ns:Print("experiment: aura rings follow the camera angle " .. (v and "on (look level once, then down; /sb dump shows what it reads)" or "off"))
+            end
+            if a == "top" then
+                local v = tonumber(b)
+                if not v then return ns:Print("looking straight down, you stand " .. (DB().top or TOP) .. " above the middle of the screen: /sb fx top 90 (larger = effects higher)") end
+                DB().top = math.min(400, math.max(-400, v))
+                if M.Fit then M.Fit() end
+                return ns:Print("effects seen from above now " .. DB().top .. " above the middle" .. (InCombatLockdown() and ", from the end of this fight" or ""))
             end
             if a == "test" and b == "double" then return M.Double() end
             if a == "test" and (b == "holywrath" or b == "wrath") then return M.PreviewWrath() end
