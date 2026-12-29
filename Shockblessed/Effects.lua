@@ -77,7 +77,10 @@ local function Sheet(owner, def, layer)
     local side = CANVAS * (def.size or 1)
     t:SetSize(side, side)
     t:SetPoint("CENTER", owner, "CENTER", def.x or 0, def.y or 0)
-    t:SetTexture(MEDIA .. "sb_fx_" .. def.key)
+    -- Sharp: the same sheet with frames of 512 px (4096 px wide), stored compressed (sb_fxh_<key>.blp,
+    -- research/art/blp_dxt5.py), which costs the memory the plain 2048 px sheet did. The plain
+    -- sheets stay as the way back (`/sb fx sharp off`): the game does not say when a picture fails to load.
+    t:SetTexture(MEDIA .. (DB().sharp ~= false and "sb_fxh_" or "sb_fx_") .. def.key)
     -- Solid by default: the sheet's alpha says what covers the world behind it. `add = true` is
     -- light laid over the picture instead, for what is drawn across the character's body.
     t:SetBlendMode(def.add and "ADD" or "BLEND")
@@ -678,9 +681,15 @@ end
 
 M.slash = {
     fx = {
-        desc = "seal and proc effects: on, off, test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
+        desc = "seal and proc effects: on, off, sharp on|off, test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
+            if a == "sharp" then
+                local v = ns:ParseToggle(b)
+                if v == nil then v = DB().sharp == false end
+                DB().sharp = v
+                return ns:Print("sharp effect pictures " .. (v and "on" or "off") .. ": type /reload outside a fight to see it")
+            end
             if a == "test" and b == "double" then return M.Double() end
             if a == "test" and (b == "holywrath" or b == "wrath") then return M.PreviewWrath() end
             if a == "test" then return M.Preview(b ~= "" and b or nil) end
@@ -704,6 +713,7 @@ M.dump = function()
             wrathSeen.start, wrathSeen.event, wrathSeen.cooldown, wrathSeen.secret),
         ("zoom in a fight: pictures at %.2f of their size%s"):format(fight.ratio, fight.refused and ", REFUSED by the game" or ""),
         ("aura rings: %d up"):format(M.lanes or 0),
+        "pictures: " .. (DB().sharp ~= false and "sharp (512 px frames, compressed)" or "plain (256 px frames)"),
         "spirit double: " .. (double and table.concat(double.took or {}, ", ") or "not tried yet"),
     }
 end
