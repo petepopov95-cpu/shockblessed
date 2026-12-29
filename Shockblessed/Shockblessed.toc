@@ -34,6 +34,7 @@ Plates.lua
 Procs.lua
 Dashboard.lua
 Effects.lua
+Strikes.lua
 History.lua
 Fights.lua
 StatDash.lua
