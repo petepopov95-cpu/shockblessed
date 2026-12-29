@@ -16,9 +16,8 @@
 -- hook or a child frame (taint).
 --
 -- Each picture (Media\sb_fx_<key>.tga) is a sheet of 256 px frames, 8 in a
--- row. Drawn ones have 4 rows, a 2 second loop (research/art/make_fx.py);
--- the ones from Petar's videos have 8 rows, a 4 second loop (`rows = 8`,
--- research/art/make_fx_video.py).
+-- row, made from Petar's videos by research/art/make_fx_video.py: 8 rows, a
+-- 4 second loop (`rows = 8`).
 -------------------------------------------------------------------------------
 local _, ns = ...
 
@@ -41,9 +40,9 @@ M.LIST = {
     { key = "light", rows = 8, label = "Seal of Light", seal = true },
     { key = "crusader", rows = 8, label = "Seal of the Crusader", seal = true },
     { key = "justice", rows = 8, label = "Seal of Justice", seal = true },
-    { key = "fury", label = "Seal of Fury", seal = true },
-    { key = "hexcalibur", label = "Hexcalibur", proc = "hexcalibur" },
-    { key = "soulforge", label = "Soulforge, 4 pieces", proc = "soulforge" },
+    { key = "fury", rows = 8, label = "Seal of Fury", seal = true },
+    { key = "hexcalibur", rows = 8, label = "Hexcalibur", proc = "hexcalibur" },
+    { key = "soulforge", rows = 8, label = "Soulforge, 4 pieces", proc = "soulforge" },
 }
 
 local root                      -- holds everything; only its alpha changes in a fight
@@ -58,7 +57,7 @@ local function DB() return ns.db.effects end
 -------------------------------------------------------------------------------
 -- Drawing. `owner` is an engine aura button while it is being set up, or the
 -- preview's frame. Returns the animation groups with the engine method that
--- starts each: the loop while the buff shows, the burst when it appears.
+-- starts each: the loop while the buff shows.
 -------------------------------------------------------------------------------
 local function Sheet(owner, key, layer)
     local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
@@ -92,24 +91,9 @@ local function Draw(owner, def)
     flip:SetFlipBookFrameWidth(0)
     flip:SetFlipBookFrameHeight(0)
 
-    -- the moment it arrives: the same picture, bright, growing and fading
-    local burst = Sheet(owner, key, 2)
-    burst:SetTexCoord(0, 1 / COLS, 0, 1 / rows)
-    burst:SetAlpha(0)
-    local pop = burst:CreateAnimationGroup()
-    local grow = pop:CreateAnimation("Scale")
-    grow:SetScaleFrom(0.75, 0.75)
-    grow:SetScaleTo(1.35, 1.35)
-    grow:SetDuration(0.55)
-    grow:SetSmoothing("OUT")
-    local fade = pop:CreateAnimation("Alpha")
-    fade:SetFromAlpha(1)
-    fade:SetToAlpha(0)
-    fade:SetDuration(0.55)
-    -- Once, when the buff appears. Not on every assignment: in a fight the
-    -- engine assigns the aura again and again, and the growing copy then
-    -- never stops (seen 29 Dec as a second, larger picture over each effect).
-    return { { run, "AddAuraShownAnimation" }, { pop, "AddAuraShownAnimation" } }
+    -- Nothing else is drawn: a still or a growing copy of the picture over the
+    -- moving one read as a second effect on top (Petar, 29 Dec).
+    return { { run, "AddAuraShownAnimation" } }
 end
 
 -------------------------------------------------------------------------------

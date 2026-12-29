@@ -11,7 +11,7 @@ I.MAP = {
     ["Holy Wrath"] = "holywrath", ["Hammer of Wrath"] = "hammerofwrath", ["Consecration"] = "consecration",
     ["Hammer of Justice"] = "hammerofjustice",
     ["Seal of Righteousness"] = "sealrighteousness", ["Seal of Command"] = "sealcommand", ["Seal of Wisdom"] = "sealwisdom",
-    ["Seal of Light"] = "seallight", ["Seal of the Crusader"] = "sealcrusader", ["Seal of Justice"] = "sealjustice",
+    ["Seal of Light"] = "seallight", ["Seal of the Crusader"] = "sealcrusader", ["Seal of Justice"] = "sealjustice", ["Seal of Fury"] = "sealfury",
     ["Flash of Light"] = "flashoflight", ["Holy Light"] = "holylight", ["Lay on Hands"] = "layonhands",
     ["Cleanse"] = "cleanse", ["Purify"] = "cleanse", ["Redemption"] = "redemption", ["Divine Favor"] = "divinefavor",
     ["Divine Shield"] = "divineshield", ["Divine Protection"] = "divineprotection",
