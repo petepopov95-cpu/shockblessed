@@ -370,7 +370,7 @@ local raid = {
         { name = "Blade of Hanna", id = 2801, grade = "S", by = {"SS","MS","ZK"}, check = true },
         { name = "Worldspine Maul", id = 278427, grade = "A", by = {"CC"}, src = "Hyjal Summit, The Wild King", note = "3.50 speed; CC's raid pick" },
         { name = "Abysswalker Greathammer", id = 280206, grade = "A", by = {"CC","WV"}, src = "Hyjal Summit, Gharalis the Abyssal", note = "Holy proc tripled vs Undead and Demons" },
-        { name = "Hexcalibur", id = 278661, grade = "B", by = {"CC"}, src = "Barrow Deeps, Well of Sorrow" },
+        { name = "Hexcalibur", id = 278661, grade = "A", by = {"CC"}, src = "Barrow Deeps, Well of Sorrow", note = "Slow 3.40 keeps its seal damage: the Seal of Righteousness tooltip says slower weapons cause more Holy damage per swing. Adds +13 Holy damage and a +50 spell damage proc; not simmed" },
         { name = "Halberd of Regret", id = nil, grade = "B", by = {"ZK"}, src = "Hyjal Summit" } } },
     { slot = "Relic (libram)", options = {
         { name = "Libram of Law", id = 272435, grade = "S", by = {"SS","MS","CC","ZK"} },
