@@ -43,8 +43,8 @@ M.LIST = {
     { key = "crusader", rows = 8, label = "Seal of the Crusader", seal = true },
     { key = "justice", rows = 8, label = "Seal of Justice", seal = true },
     { key = "fury", rows = 8, label = "Seal of Fury", seal = true },
-    { key = "hexcalibur", rows = 8, label = "Hexcalibur", proc = "hexcalibur" },
-    { key = "soulforge", rows = 8, label = "Soulforge, 4 pieces", proc = "soulforge" },
+    { key = "hexcalibur", rows = 8, forming = true, label = "Hexcalibur", proc = "hexcalibur" },
+    { key = "soulforge", rows = 8, forming = true, label = "Soulforge, 4 pieces", proc = "soulforge" },
     -- Auras: a thin sigil on the floor, wider than anything a seal draws
     -- (1.6: at 1.3 the thorn ring sat right against the Righteousness ring),
     -- centred on the feet (80 units below the middle), slow,
@@ -117,11 +117,13 @@ local function Draw(owner, def)
     loop:SetAlpha(0)
     local run = loop:CreateAnimationGroup()
     run:SetLooping("REPEAT")
-    local on = run:CreateAnimation("Alpha")
-    on:SetFromAlpha(strength)
-    on:SetToAlpha(strength)
-    on:SetDuration(0.001)
-    on:SetOrder(1)
+    if not def.forming then                   -- (with a forming clip the texture's own alpha shows it, see below)
+        local on = run:CreateAnimation("Alpha")
+        on:SetFromAlpha(strength)
+        on:SetToAlpha(strength)
+        on:SetDuration(0.001)
+        on:SetOrder(1)
+    end
     local flip = run:CreateAnimation("FlipBook")
     flip:SetOrder(2)
     flip:SetDuration(rows * COLS / (def.fps or FPS))
@@ -133,7 +135,58 @@ local function Draw(owner, def)
 
     -- Nothing else is drawn: a still or a growing copy of the picture over the
     -- moving one read as a second effect on top (Petar, 29 Dec).
-    return { { run, "AddAuraShownAnimation" } }, loop
+    local groups = { { run, "AddAuraShownAnimation" } }
+    if not def.forming then return groups, loop end
+
+    -- A proc forms, stands, and fades (Petar's forming clip, then his loop, then the forming clip
+    -- backwards). Forming: its own sheet plays once when the buff shows, and the loop is held
+    -- invisible meanwhile by a second group of its own, so the loop's group above now only flips
+    -- frames and the texture's own alpha is what shows it.
+    loop:SetAlpha(strength)
+    local function Once(suffix, seconds, fadeOutAt)
+        local t = Sheet(owner, { key = def.key .. suffix, size = def.size, x = def.x, y = def.y, add = def.add }, 2)
+        t:SetAlpha(0)
+        local g = t:CreateAnimationGroup()
+        local a = g:CreateAnimation("Alpha")
+        a:SetFromAlpha(strength); a:SetToAlpha(strength); a:SetDuration(0.001); a:SetOrder(1)
+        local fl = g:CreateAnimation("FlipBook")
+        fl:SetOrder(2); fl:SetDuration(seconds)
+        fl:SetFlipBookRows(4); fl:SetFlipBookColumns(COLS); fl:SetFlipBookFrames(4 * COLS)
+        fl:SetFlipBookFrameWidth(0); fl:SetFlipBookFrameHeight(0)
+        if fadeOutAt then                       -- hands over to the loop softly
+            local out = g:CreateAnimation("Alpha")
+            out:SetOrder(2); out:SetStartDelay(fadeOutAt); out:SetDuration(seconds - fadeOutAt)
+            out:SetFromAlpha(strength); out:SetToAlpha(0)
+        end
+        return g, t
+    end
+    local IN, OUT, BLEND = 2.0, 2.5, 0.3
+    local forming = Once("_in", IN, IN - BLEND)
+    local hold = loop:CreateAnimationGroup()    -- the loop stays unseen while the proc forms
+    hold:SetToFinalAlpha(true)
+    local h1 = hold:CreateAnimation("Alpha")
+    h1:SetFromAlpha(0); h1:SetToAlpha(0); h1:SetDuration(IN - BLEND); h1:SetOrder(1)
+    local h2 = hold:CreateAnimation("Alpha")
+    h2:SetFromAlpha(0); h2:SetToAlpha(strength); h2:SetDuration(BLEND); h2:SetOrder(2)
+    groups[#groups + 1] = { forming, "AddAuraShownAnimation", once = true }
+    groups[#groups + 1] = { hold, "AddAuraShownAnimation", once = true }
+    -- Fading: the engine has no moment "the buff is about to end" except the window in which a
+    -- refresh would carry time over (its "pandemic" window). Where a buff has one, the way out
+    -- plays there and the loop leaves; where it has none, the effect simply ends with the buff.
+    local fading = Once("_out", OUT)
+    local leave = loop:CreateAnimationGroup()
+    leave:SetToFinalAlpha(true)
+    local l1 = leave:CreateAnimation("Alpha")
+    l1:SetFromAlpha(strength); l1:SetToAlpha(0); l1:SetDuration(BLEND); l1:SetOrder(1)
+    groups[#groups + 1] = { fading, "AddPandemicEnterAnimation", once = true, out = true }
+    groups[#groups + 1] = { leave, "AddPandemicEnterAnimation", once = true, out = true }
+    -- refreshed while it was fading: the loop stands again
+    local back = loop:CreateAnimationGroup()
+    back:SetToFinalAlpha(true)
+    local b1 = back:CreateAnimation("Alpha")
+    b1:SetFromAlpha(0); b1:SetToAlpha(strength); b1:SetDuration(BLEND); b1:SetOrder(1)
+    groups[#groups + 1] = { back, "AddPandemicLeaveAnimation", once = true, back = true }
+    return groups, loop
 end
 
 -------------------------------------------------------------------------------
@@ -181,10 +234,10 @@ local function BuildSlot(def, ids)
             drawn[#drawn + 1] = { t = loop, owner = b, def = def }
             for _, g in ipairs(groups) do
                 local group, method = g[1], g[2]
-                local add = b[method] or b.AddAuraShownAnimation
+                local add = b[method] or (not g.once and b.AddAuraShownAnimation)
                 local okA, errA = false, "no such method on this client"
                 if type(add) == "function" then okA, errA = pcall(add, b, group) end
-                if not okA then group:Play() end       -- the loop then runs for good; it only shows with the button
+                if not okA and not g.once then group:Play() end       -- the loop then runs for good; it only shows with the button
                 how[#how + 1] = method .. (okA and " ok" or (" refused: " .. tostring(errA)))
             end
             how = table.concat(how, "; ")
@@ -441,6 +494,7 @@ end
 -- Preview: our own frame, no buff needed, works in a fight too
 -------------------------------------------------------------------------------
 local turn = 0
+local turnOut
 local function Play(def)
     if not show.looks[def.key] then
         local f = CreateFrame("Frame", nil, show)
@@ -449,7 +503,20 @@ local function Play(def)
         show.looks[def.key] = f
     end
     for key, f in pairs(show.looks) do f:SetShown(key == def.key) end
-    for _, g in ipairs(show.looks[def.key].groups) do g[1]:Stop(); g[1]:Play() end
+    local groups = show.looks[def.key].groups
+    for _, g in ipairs(groups) do
+        g[1]:Stop()
+        if not g.out and not g.back then g[1]:Play() end
+    end
+    -- the way out is shown too, five seconds in (a real proc fades when its buff runs out)
+    turnOut = (turnOut or 0) + 1
+    local mine = turnOut
+    if def.forming and C_Timer and C_Timer.After then
+        C_Timer.After(5, function()
+            if mine ~= turnOut or not show.looks[def.key]:IsShown() then return end
+            for _, g in ipairs(groups) do if g.out then g[1]:Play() end end
+        end)
+    end
     show.label:SetText(def.label)
 end
 
