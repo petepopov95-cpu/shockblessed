@@ -81,11 +81,22 @@ local function Tall(def)
     return auto or math.min(2.6, math.max(1, DB().round or 1))
 end
 
+-- Looking down also brings everything closer to the middle of the screen, where the camera's own
+-- turning point is: your feet lie right under it from straight above. The same number says by how
+-- much: 1 for the low camera the places were made for, 0 from straight above.
+local AURA = { aura = true }
+local function Look()
+    local tall = Tall(AURA)
+    if tall <= 1 then return 1 end
+    local sin = tall / 2.6
+    return math.sqrt(math.max(0, 1 - sin * sin)) / 0.923
+end
+
 local function Sheet(owner, def, layer)
     local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
     local side = CANVAS * (def.size or 1)
     t:SetSize(side, side * Tall(def))
-    t:SetPoint("CENTER", owner, "CENTER", def.x or 0, def.y or 0)
+    t:SetPoint("CENTER", owner, "CENTER", def.x or 0, (def.y or 0) * (def.aura and Look() or 1))
     -- Sharp: the same sheet with frames of 512 px (4096 px wide), stored compressed (sb_fxh_<key>.blp,
     -- research/art/blp_dxt5.py), which costs the memory the plain 2048 px sheet did. The plain
     -- sheets stay as the way back (`/sb fx sharp off`): the game does not say when a picture fails to load.
@@ -297,7 +308,7 @@ local function Resize(ratio, rootY)
     for _, d in ipairs(drawn) do
         local side = CANVAS * (d.def.size or 1) * ratio
         d.t:SetSize(side, side * Tall(d.def))
-        d.t:SetPoint("CENTER", d.owner, "CENTER", (d.def.x or 0) * ratio, rootY * (ratio - 1) + (d.def.y or 0) * ratio)
+        d.t:SetPoint("CENTER", d.owner, "CENTER", (d.def.x or 0) * ratio, rootY * (ratio - 1) + (d.def.y or 0) * ratio * (d.def.aura and Look() or 1))
     end
 end
 
@@ -343,6 +354,7 @@ local function Pitch()
     if tall and not p.refused and math.abs(tall - (p.tall or 0)) > 0.08 then
         p.tall = tall
         local okR, err = pcall(Resize, 1, 0)
+        if okR and M.Fit then M.Fit() end
         if not okR then
             p.refused = true
             p.tall = nil
@@ -385,9 +397,11 @@ local function Fit()
     for _, f in ipairs({ root, show, wrath }) do
         f:SetScale(scale)
         f:ClearAllPoints()
-        f:SetPoint("CENTER", UIParent, "CENTER", 0, y)
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, y * Look())
     end
 end
+
+M.Fit = Fit
 
 local function Is(f, ...)
     if not f then return false end
@@ -755,6 +769,7 @@ M.slash = {
                 if not v then return ns:Print("aura rings are drawn " .. (DB().round or 1) .. " (1 = as painted for a low camera, up to 2.6 = a full circle from above): /sb fx round 1.6") end
                 DB().round = math.min(2.6, math.max(1, v))
                 RefreshSlots()
+                if M.Fit then M.Fit() end
                 return ns:Print("aura rings now " .. DB().round .. (InCombatLockdown() and ", from the end of this fight" or ""))
             end
             if a == "autoround" then
