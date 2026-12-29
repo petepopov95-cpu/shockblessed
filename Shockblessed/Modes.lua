@@ -85,7 +85,7 @@ local ELEMENTS = {
         view = { combat = "hide", instance = "hide", mounted = "dim" } },
     { key = "meters", text = "Damage meters",
         frames = { "EllesmereUIDMFrame*", "DetailsBaseFrame*", "DetailsRowFrame*" },
-        view = { combat = "hide", mounted = "hide", city = "hide", inn = "hide" } },
+        view = { mounted = "hide", city = "hide", inn = "hide" } },      -- kept in a fight (the author, 29 Dec)
     { key = "menu", text = "Menu and bags",
         frames = { "EllesmereUIMicroMenu", "MicroMenuContainer", "MicroMenu", "BagsBar", "MainMenuBarBackpackButton" },
         view = { combat = "hide", mounted = "hide", instance = "dim" } },
