@@ -1718,7 +1718,7 @@ local TABS = {
             { path = "procs.enabled", text = "Show proc icons" },
             HideRow("procs.hide", "revelation", "Revelation", true),
         }
-        for _, d in ipairs({ { "vengeance", "Vengeance" }, { "soulforge", "Soulforge, 4 pieces" }, { "emblem", "Draconic Infused Emblem" } }) do
+        for _, d in ipairs({ { "vengeance", "Vengeance" }, { "soulforge", "Soulforge, 4 pieces" }, { "hexcalibur", "Hexcalibur" }, { "emblem", "Draconic Infused Emblem" } }) do
             icons[#icons + 1] = HideRow("procs.hide", d[1], d[2], true)
         end
         icons[#icons + 1] = { step = "procs.size", text = "Icon size", min = 32, max = 96, by = 4 }
