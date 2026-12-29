@@ -15,8 +15,10 @@
 -- (AddAuraShownAnimation). Nothing inside an aura button gets a script, a
 -- hook or a child frame (taint).
 --
--- Each picture is a sheet of 8 x 4 frames, a 2 second loop
--- (Media\sb_fx_<key>.tga, made by research/art/make_fx.py).
+-- Each picture (Media\sb_fx_<key>.tga) is a sheet of 256 px frames, 8 in a
+-- row. Drawn ones have 4 rows, a 2 second loop (research/art/make_fx.py);
+-- the ones from Petar's videos have 8 rows, a 4 second loop (`rows = 8`,
+-- research/art/make_fx_video.py).
 -------------------------------------------------------------------------------
 local _, ns = ...
 
@@ -24,7 +26,7 @@ local M = {}
 ns.Effects = M
 
 local MEDIA = "Interface\\AddOns\\Shockblessed\\Media\\"
-local COLS, ROWS, FRAMES, LOOP = 8, 4, 32, 2
+local COLS, FPS = 8, 16
 -- A frame is 256 units; the character's 2 yards are 155 of them, and the
 -- frame's centre is the middle of the body.
 local CANVAS, UNITS_PER_YARD = 256, 78
@@ -33,12 +35,12 @@ local VIEW = 1.12               -- how many yards of height the camera sees per 
 local QUIET = 0.6               -- outside a fight
 
 M.LIST = {
-    { key = "righteousness", label = "Seal of Righteousness", seal = true },
-    { key = "command", label = "Seal of Command", seal = true },
-    { key = "wisdom", label = "Seal of Wisdom", seal = true },
-    { key = "light", label = "Seal of Light", seal = true },
-    { key = "crusader", label = "Seal of the Crusader", seal = true },
-    { key = "justice", label = "Seal of Justice", seal = true },
+    { key = "righteousness", rows = 8, label = "Seal of Righteousness", seal = true },
+    { key = "command", rows = 8, label = "Seal of Command", seal = true },
+    { key = "wisdom", rows = 8, label = "Seal of Wisdom", seal = true },
+    { key = "light", rows = 8, label = "Seal of Light", seal = true },
+    { key = "crusader", rows = 8, label = "Seal of the Crusader", seal = true },
+    { key = "justice", rows = 8, label = "Seal of Justice", seal = true },
     { key = "fury", label = "Seal of Fury", seal = true },
     { key = "hexcalibur", label = "Hexcalibur", proc = "hexcalibur" },
     { key = "soulforge", label = "Soulforge, 4 pieces", proc = "soulforge" },
@@ -68,7 +70,8 @@ local function Sheet(owner, key, layer)
     return t
 end
 
-local function Draw(owner, key)
+local function Draw(owner, def)
+    local key, rows = def.key, def.rows or 4
     -- Without its animation the texture would show all 32 frames at once, so
     -- it stays invisible until the first step of the loop (as in Blizzard's
     -- ActionButtonSpellAlerts.xml).
@@ -80,7 +83,7 @@ local function Draw(owner, key)
     -- again), a still first frame takes its place. The loop keeps it
     -- invisible for as long as it runs.
     local still = Sheet(owner, key, 0)
-    still:SetTexCoord(0, 1 / COLS, 0, 1 / ROWS)
+    still:SetTexCoord(0, 1 / COLS, 0, 1 / rows)
     local off = run:CreateAnimation("Alpha")
     off:SetTarget(still)
     off:SetFromAlpha(0)
@@ -94,16 +97,16 @@ local function Draw(owner, key)
     on:SetOrder(1)
     local flip = run:CreateAnimation("FlipBook")
     flip:SetOrder(2)
-    flip:SetDuration(LOOP)
-    flip:SetFlipBookRows(ROWS)
+    flip:SetDuration(rows * COLS / FPS)
+    flip:SetFlipBookRows(rows)
     flip:SetFlipBookColumns(COLS)
-    flip:SetFlipBookFrames(FRAMES)
+    flip:SetFlipBookFrames(rows * COLS)
     flip:SetFlipBookFrameWidth(0)
     flip:SetFlipBookFrameHeight(0)
 
     -- the moment it arrives: the same picture, bright, growing and fading
     local burst = Sheet(owner, key, 2)
-    burst:SetTexCoord(0, 1 / COLS, 0, 1 / ROWS)
+    burst:SetTexCoord(0, 1 / COLS, 0, 1 / rows)
     burst:SetAlpha(0)
     local pop = burst:CreateAnimationGroup()
     local grow = pop:CreateAnimation("Scale")
@@ -152,7 +155,7 @@ local function BuildSlot(def, ids)
             b:EnableMouse(false)
             b:SetAllPoints(c)
             local how = {}
-            for _, g in ipairs(Draw(b, def.key)) do
+            for _, g in ipairs(Draw(b, def)) do
                 local group, method = g[1], g[2]
                 local add = b[method] or b.AddAuraShownAnimation
                 local okA, errA = false, "no such method on this client"
@@ -264,7 +267,7 @@ local function Play(def)
     if not show.looks[def.key] then
         local f = CreateFrame("Frame", nil, show)
         f:SetAllPoints(show)
-        f.groups = Draw(f, def.key)
+        f.groups = Draw(f, def)
         show.looks[def.key] = f
     end
     for key, f in pairs(show.looks) do f:SetShown(key == def.key) end
@@ -301,7 +304,7 @@ function M.Preview(key)
         if mine ~= turn then return end
         if not list[i] then return StopPreview() end
         Play(list[i])
-        C_Timer.After(key and 12 or 4, function() Step(i + 1) end)
+        C_Timer.After(key and 12 or 5, function() Step(i + 1) end)
     end
     Step(1)
 end
