@@ -112,7 +112,12 @@ end
 local function IDs(def)
     if def.seal or def.aura then
         local info = ns.Dashboard.KnownSpell(def.label)
-        return info and { [info.spellID] = true } or nil
+        if not info then return nil end
+        local ids = { [info.spellID] = true }
+        -- the buff may carry another id than the spell that casts it (learned below)
+        local learned = ns.cdb and ns.cdb.fxIds and ns.cdb.fxIds[def.key]
+        if learned then ids[learned] = true end
+        return ids
     end
     for _, d in ipairs(ns.Procs.EXTRA) do
         if d.key == def.proc then return ns.Procs.BuffIDs(d) end
@@ -188,6 +193,29 @@ local function RefreshSlots()
             end
         end
     end)
+end
+
+-- A seal or aura whose buff has another id than its spell never shows, since
+-- a slot only knows ids. Outside a fight your buffs can be read: the one with
+-- the effect's name is looked up, and a differing id is kept for this
+-- character and gets its slot at once.
+local function LearnIDs()
+    if not root or InCombatLockdown() or not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then return end
+    local found
+    for _, def in ipairs(M.LIST) do
+        if def.seal or def.aura then
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", def.label, "HELPFUL")
+            local id = ok and type(aura) == "table" and not (ns.IsSecret and ns.IsSecret(aura)) and ns.Plain(aura.spellId)
+            local info = type(id) == "number" and ns.Dashboard.KnownSpell(def.label)
+            ns.cdb.fxIds = ns.cdb.fxIds or {}
+            if info and id ~= info.spellID and ns.cdb.fxIds[def.key] ~= id then
+                ns.cdb.fxIds[def.key] = id
+                ns:Diag("fx." .. def.key .. ".id", "the buff is " .. id .. ", the spell " .. info.spellID)
+                found = true
+            end
+        end
+    end
+    if found then RefreshSlots() end
 end
 
 -------------------------------------------------------------------------------
@@ -551,12 +579,17 @@ local function Build()
     show:Hide()
     fighting = InCombatLockdown() and true or false
     -- mounts, death and the camera, looked at five times a second
-    local since = 0
+    local since, learnIn = 0, 0
     root:SetScript("OnUpdate", function(_, dt)
         since = since + dt
         if since < 0.2 then return end
         since = 0
         if not DB().enabled and not previewing then return end
+        learnIn = learnIn - 1
+        if learnIn <= 0 then
+            learnIn = 5                                             -- once a second
+            pcall(LearnIDs)
+        end
         if DB().zoom and not InCombatLockdown() then
             local z = Zoom()
             if z and math.abs(z - (zoomSeen or 0)) > 0.15 then Fit() end
