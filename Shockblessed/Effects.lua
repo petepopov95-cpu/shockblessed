@@ -72,10 +72,17 @@ local function DB() return ns.db.effects end
 -- preview's frame. Returns the animation groups with the engine method that
 -- starts each: the loop while the buff shows.
 -------------------------------------------------------------------------------
+-- A floor ring is painted as seen from a low camera (2.6 times as wide as tall). The game does not tell
+-- addons how steeply the camera looks down, so how round the rings are drawn is yours to set
+-- (`/sb fx round`): 1 as painted, 2.6 a full circle as seen from straight above.
+local function Tall(def)
+    return def.aura and math.min(2.6, math.max(1, DB().round or 1)) or 1
+end
+
 local function Sheet(owner, def, layer)
     local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
     local side = CANVAS * (def.size or 1)
-    t:SetSize(side, side)
+    t:SetSize(side, side * Tall(def))
     t:SetPoint("CENTER", owner, "CENTER", def.x or 0, def.y or 0)
     -- Sharp: the same sheet with frames of 512 px (4096 px wide), stored compressed (sb_fxh_<key>.blp,
     -- research/art/blp_dxt5.py), which costs the memory the plain 2048 px sheet did. The plain
@@ -188,7 +195,7 @@ local function RefreshSlots()
             local s = slots[def.key]
             local ids = on and IDs(def) or nil
             local mark = ids and Fingerprint(ids)
-            if mark and def.aura then mark = mark .. "@" .. def.size end      -- its ring moved (see Lanes)
+            if mark and def.aura then mark = mark .. "@" .. def.size .. "x" .. Tall(def) end      -- its ring moved (see Lanes)
             if mark and (not s or s.mark ~= mark) then
                 if s and s.container then s.container:SetEnabled(false); s.container:Hide() end
                 for i = #drawn, 1, -1 do
@@ -287,7 +294,7 @@ end
 local function Resize(ratio, rootY)
     for _, d in ipairs(drawn) do
         local side = CANVAS * (d.def.size or 1) * ratio
-        d.t:SetSize(side, side)
+        d.t:SetSize(side, side * Tall(d.def))
         d.t:SetPoint("CENTER", d.owner, "CENTER", (d.def.x or 0) * ratio, rootY * (ratio - 1) + (d.def.y or 0) * ratio)
     end
 end
@@ -681,7 +688,7 @@ end
 
 M.slash = {
     fx = {
-        desc = "seal and proc effects: on, off, sharp on|off, test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
+        desc = "seal and proc effects: on, off, sharp on|off, round 1-2.6, test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
             if a == "sharp" then
@@ -689,6 +696,13 @@ M.slash = {
                 if v == nil then v = DB().sharp == false end
                 DB().sharp = v
                 return ns:Print("sharp effect pictures " .. (v and "on" or "off") .. ": type /reload outside a fight to see it")
+            end
+            if a == "round" then
+                local v = tonumber(b)
+                if not v then return ns:Print("aura rings are drawn " .. (DB().round or 1) .. " (1 = as painted for a low camera, up to 2.6 = a full circle from above): /sb fx round 1.6") end
+                DB().round = math.min(2.6, math.max(1, v))
+                RefreshSlots()
+                return ns:Print("aura rings now " .. DB().round .. (InCombatLockdown() and ", from the end of this fight" or ""))
             end
             if a == "test" and b == "double" then return M.Double() end
             if a == "test" and (b == "holywrath" or b == "wrath") then return M.PreviewWrath() end
