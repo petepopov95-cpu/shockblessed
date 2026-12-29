@@ -41,10 +41,12 @@ local DEFAULTS = {
     hide = {},                  -- [key] = true: no strike for that spell
 }
 
--- key: the painted icon (sb_spell_<key>) and the sheet (sb_strike_<key>)
+-- key: the painted icon (sb_spell_<key>) and the sheet (sb_strike_<key>).
+-- at = "target": this one goes over the enemy's nameplate whenever there is
+-- one, wherever the pointer is.
 M.LIST = {
     { name = "Holy Shock", key = "holyshock", color = { 1.00, 0.85, 0.45 } },
-    { name = "Judgement", key = "judgement", color = { 1.00, 0.82, 0.35 } },
+    { name = "Judgement", key = "judgement", color = { 1.00, 0.82, 0.35 }, at = "target" },
     { name = "Exorcism", key = "exorcism", color = { 1.00, 0.55, 0.20 } },
     { name = "Hammer of Wrath", key = "hammerofwrath", color = { 0.50, 0.80, 1.00 } },
     { name = "Hammer of Justice", key = "hammerofjustice", color = { 0.50, 0.70, 1.00 } },
@@ -55,9 +57,15 @@ M.LIST = {
     { name = "Lay on Hands", key = "layonhands", color = { 1.00, 0.90, 0.60 } },
 }
 
--- Sheets made from clips: key -> { rows =, cols =, frames =, seconds = }.
--- Empty until the first clip is converted.
-M.SHEETS = {}
+-- Sheets made from Petar's clips (tools/make_strike.py): 32 frames of 128 px,
+-- 8 in a row. `seconds` is how long the whole strike takes; `size` is its
+-- width as a multiple of the icon size.
+M.SHEETS = {
+    holyshock = { rows = 4, cols = 8, seconds = 0.7, size = 2.6 },
+    judgement = { rows = 4, cols = 8, seconds = 0.5, size = 2.4 },          -- short, and over the enemy (`at`)
+    exorcism = { rows = 4, cols = 8, seconds = 0.9, size = 2.6 },           -- one of the clip's two columns
+    hammerofjustice = { rows = 4, cols = 8, seconds = 0.8, size = 2.4 },
+}
 
 local byName = {}
 for _, def in ipairs(M.LIST) do byName[def.name] = def end
@@ -97,8 +105,13 @@ local function Remember()
 end
 
 -- Puts `f` where the spell went. Returns false when there is no such place.
-local function Place(f)
+local function Place(f, def)
     local where = DB().where
+    if def and def.at == "target" and where ~= "pointer" then
+        f:ClearAllPoints()
+        local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
+        if okP and plate and pcall(f.SetPoint, f, "CENTER", plate, "CENTER", 0, 0) then return true end
+    end
     local s = sent
     if not s or GetTime() - s.at > SENT_FOR then
         local x, y = Pointer()
@@ -218,7 +231,7 @@ end
 local function Show(def)
     local db = DB()
     local f = Frame()
-    if not Place(f) then
+    if not Place(f, def) then
         counts.nowhere = counts.nowhere + 1
         return false
     end
@@ -227,7 +240,8 @@ local function Show(def)
     local sheet = M.SHEETS[def.key]
     if sheet then
         f.sheet:SetTexture(MEDIA .. "sb_strike_" .. def.key)
-        f.sheet:SetSize(size * 2.4, size * 2.4)
+        local wide = size * (sheet.size or 2.4)
+        f.sheet:SetSize(wide, wide)
         f.flip:SetDuration(sheet.seconds or 1)
         f.flip:SetFlipBookRows(sheet.rows)
         f.flip:SetFlipBookColumns(sheet.cols)
