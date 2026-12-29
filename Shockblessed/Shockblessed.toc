@@ -35,6 +35,7 @@ Procs.lua
 Dashboard.lua
 Effects.lua
 Strikes.lua
+Modes.lua
 History.lua
 Fights.lua
 StatDash.lua
