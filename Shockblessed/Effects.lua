@@ -55,7 +55,9 @@ local function DB() return ns.db.effects end
 
 -------------------------------------------------------------------------------
 -- Drawing. `owner` is an engine aura button while it is being set up, or the
--- preview's frame. Returns the animation groups that must run while it shows.
+-- preview's frame. Returns the animation groups with the engine method that
+-- starts each: the loop while the buff shows, the burst each time it lands
+-- (also when a proc fires again while it is still up).
 -------------------------------------------------------------------------------
 local function Sheet(owner, key, layer)
     local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
@@ -74,6 +76,17 @@ local function Draw(owner, key)
     loop:SetAlpha(0)
     local run = loop:CreateAnimationGroup()
     run:SetLooping("REPEAT")
+    -- Should the client ever stop the loop (the interface hidden and shown
+    -- again), a still first frame takes its place. The loop keeps it
+    -- invisible for as long as it runs.
+    local still = Sheet(owner, key, 0)
+    still:SetTexCoord(0, 1 / COLS, 0, 1 / ROWS)
+    local off = run:CreateAnimation("Alpha")
+    off:SetTarget(still)
+    off:SetFromAlpha(0)
+    off:SetToAlpha(0)
+    off:SetDuration(0.001)
+    off:SetOrder(1)
     local on = run:CreateAnimation("Alpha")
     on:SetFromAlpha(1)
     on:SetToAlpha(1)
@@ -102,7 +115,7 @@ local function Draw(owner, key)
     fade:SetFromAlpha(1)
     fade:SetToAlpha(0)
     fade:SetDuration(0.55)
-    return { run, pop }
+    return { { run, "AddAuraShownAnimation" }, { pop, "AddAuraAssignedAnimation" } }
 end
 
 -------------------------------------------------------------------------------
@@ -138,17 +151,16 @@ local function BuildSlot(def, ids)
         initializeFrame = function(b)
             b:EnableMouse(false)
             b:SetAllPoints(c)
-            local how
-            for _, group in ipairs(Draw(b, def.key)) do
-                if type(b.AddAuraShownAnimation) == "function" then
-                    local okA, errA = pcall(b.AddAuraShownAnimation, b, group)
-                    how = okA and "by the engine" or ("refused: " .. tostring(errA))
-                    if not okA then group:Play() end
-                else
-                    how = "always running"
-                    group:Play()
-                end
+            local how = {}
+            for _, g in ipairs(Draw(b, def.key)) do
+                local group, method = g[1], g[2]
+                local add = b[method] or b.AddAuraShownAnimation
+                local okA, errA = false, "no such method on this client"
+                if type(add) == "function" then okA, errA = pcall(add, b, group) end
+                if not okA then group:Play() end       -- the loop then runs for good; it only shows with the button
+                how[#how + 1] = method .. (okA and " ok" or (" refused: " .. tostring(errA)))
             end
+            how = table.concat(how, "; ")
             ns:Diag("fx.animation", how)
         end,
     })
@@ -256,7 +268,7 @@ local function Play(def)
         show.looks[def.key] = f
     end
     for key, f in pairs(show.looks) do f:SetShown(key == def.key) end
-    for _, g in ipairs(show.looks[def.key].groups) do g:Stop(); g:Play() end
+    for _, g in ipairs(show.looks[def.key].groups) do g[1]:Stop(); g[1]:Play() end
     show.label:SetText(def.label)
 end
 
@@ -265,7 +277,7 @@ local function StopPreview()
     previewing = false
     show:Hide()
     for _, f in pairs(show.looks) do
-        for _, g in ipairs(f.groups) do g:Stop() end
+        for _, g in ipairs(f.groups) do g[1]:Stop() end
         f:Hide()
     end
     Paint()
