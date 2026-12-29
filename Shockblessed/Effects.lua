@@ -633,8 +633,8 @@ end
 -------------------------------------------------------------------------------
 M.WRATH = { key = "holywrath", label = "Holy Wrath" }
 local WRATH = {
-    charge = { key = "wrath_charge", add = true, rows = 4, seconds = 2.0, size = 1.5, y = -47 },
-    release = { key = "wrath_release", add = true, rows = 4, seconds = 2.0, size = 1.8, y = -43 },
+    charge = { key = "wrath_charge", add = true, rows = 4, seconds = 2.0, size = 2.8, y = -47 },
+    release = { key = "wrath_release", add = true, rows = 4, seconds = 2.0, size = 3.3, y = -43 },
 }
 local wrathID, wrathCooling, wrathLast
 local wrathSeen = { start = 0, event = 0, cooldown = 0, secret = 0 }
