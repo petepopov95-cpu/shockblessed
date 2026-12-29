@@ -76,7 +76,9 @@ local function DB() return ns.db.effects end
 -- addons how steeply the camera looks down, so how round the rings are drawn is yours to set
 -- (`/sb fx round`): 1 as painted, 2.6 a full circle as seen from straight above.
 local function Tall(def)
-    return def.aura and math.min(2.6, math.max(1, DB().round or 1)) or 1
+    if not def.aura then return 1 end
+    local auto = DB().autoround and M.pitch and M.pitch.tall
+    return auto or math.min(2.6, math.max(1, DB().round or 1))
 end
 
 local function Sheet(owner, def, layer)
@@ -296,6 +298,56 @@ local function Resize(ratio, rootY)
         local side = CANVAS * (d.def.size or 1) * ratio
         d.t:SetSize(side, side * Tall(d.def))
         d.t:SetPoint("CENTER", d.owner, "CENTER", (d.def.x or 0) * ratio, rootY * (ratio - 1) + (d.def.y or 0) * ratio)
+    end
+end
+
+-- EXPERIMENT, off unless `/sb fx autoround on`: guessing how steeply the camera looks down, which the
+-- game does not tell. Your own nameplate hangs a fixed height above the point the camera turns
+-- around; seen level it stands that far above the middle of the screen, seen from straight above
+-- it lies on the middle. Its distance from the middle, times the camera distance, is therefore
+-- largest with a level camera, and the share of that largest value seen now is the cosine of the
+-- angle. Outside fights only, once a second; the largest value is learned as you play, so look
+-- level once. Everything it sees is kept for `/sb dump` (and in fx.pitch), to judge the idea.
+local function Pitch()
+    if not root or not DB().autoround or InCombatLockdown() then return end
+    local p = M.pitch or { seen = 0, most = 0 }
+    M.pitch = p
+    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and select(2, pcall(C_NamePlate.GetNamePlateForUnit, "player"))
+    local z = Zoom()
+    if type(plate) ~= "table" or not z then
+        p.note = "no nameplate of your own on screen (the personal resource display is off)"
+        p.tall = nil
+        return
+    end
+    local ok, _, y = pcall(plate.GetCenter, plate)
+    local okS, scale = pcall(plate.GetEffectiveScale, plate)
+    y, scale = ok and ns.Plain(y), okS and ns.Plain(scale)
+    if type(y) ~= "number" or type(scale) ~= "number" then
+        p.note = "the nameplate's place cannot be read"
+        p.tall = nil
+        return
+    end
+    local ui = UIParent:GetEffectiveScale()
+    local n = (y * scale / ui - UIParent:GetHeight() / 2) / UIParent:GetHeight() * z
+    p.seen, p.n, p.zoom = p.seen + 1, n, z
+    p.low = math.min(p.low or n, n)
+    if n > p.most then p.most = n end
+    local tall
+    if p.most > 0.05 then
+        local cos = math.min(1, math.max(0, n / p.most))
+        tall = math.min(2.6, math.max(1, 2.6 * math.sqrt(1 - cos * cos)))
+    end
+    p.note = ("height above the middle x distance = %.3f now, %.3f to %.3f seen, camera distance %.1f, rings %s"):format(
+        n, p.low, p.most, z, tall and ("%.2f"):format(tall) or "not yet")
+    ns:Diag("fx.pitch", p.note)
+    if tall and not p.refused and math.abs(tall - (p.tall or 0)) > 0.08 then
+        p.tall = tall
+        local okR, err = pcall(Resize, 1, 0)
+        if not okR then
+            p.refused = true
+            p.tall = nil
+            ns:Diag("fx.pitch.resize", "refused: " .. tostring(err))
+        end
     end
 end
 
@@ -646,6 +698,7 @@ local function Build()
             learnIn = 5                                             -- once a second
             pcall(LearnIDs)
             pcall(Lanes)
+            pcall(Pitch)
         end
         if DB().zoom and not InCombatLockdown() then
             local z = Zoom()
@@ -688,7 +741,7 @@ end
 
 M.slash = {
     fx = {
-        desc = "seal and proc effects: on, off, sharp on|off, round 1-2.6, test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
+        desc = "seal and proc effects: on, off, sharp on|off, round 1-2.6, autoround on|off (experiment), test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
             if a == "sharp" then
@@ -703,6 +756,14 @@ M.slash = {
                 DB().round = math.min(2.6, math.max(1, v))
                 RefreshSlots()
                 return ns:Print("aura rings now " .. DB().round .. (InCombatLockdown() and ", from the end of this fight" or ""))
+            end
+            if a == "autoround" then
+                local v = ns:ParseToggle(b)
+                if v == nil then v = not DB().autoround end
+                DB().autoround = v
+                M.pitch = nil
+                if not InCombatLockdown() then pcall(Resize, 1, 0) end
+                return ns:Print("experiment: aura rings follow the camera angle " .. (v and "on (look level once, then down; /sb dump shows what it reads)" or "off"))
             end
             if a == "test" and b == "double" then return M.Double() end
             if a == "test" and (b == "holywrath" or b == "wrath") then return M.PreviewWrath() end
@@ -727,6 +788,7 @@ M.dump = function()
             wrathSeen.start, wrathSeen.event, wrathSeen.cooldown, wrathSeen.secret),
         ("zoom in a fight: pictures at %.2f of their size%s"):format(fight.ratio, fight.refused and ", REFUSED by the game" or ""),
         ("aura rings: %d up"):format(M.lanes or 0),
+        "camera angle experiment: " .. (DB().autoround and (M.pitch and ((M.pitch.note or "nothing read yet") .. (M.pitch.refused and ", RESIZE REFUSED" or "")) or "on, nothing read yet") or "off"),
         "pictures: " .. (DB().sharp ~= false and "sharp (512 px frames, compressed)" or "plain (256 px frames)"),
         "spirit double: " .. (double and table.concat(double.took or {}, ", ") or "not tried yet"),
     }
