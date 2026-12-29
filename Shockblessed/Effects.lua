@@ -633,8 +633,8 @@ end
 -------------------------------------------------------------------------------
 M.WRATH = { key = "holywrath", label = "Holy Wrath" }
 local WRATH = {
-    charge = { key = "wrath_charge", add = true, rows = 4, seconds = 2.0, size = 2.8, y = -47 },
-    release = { key = "wrath_release", add = true, rows = 4, seconds = 2.0, size = 3.3, y = -43 },
+    charge = { key = "wrath_charge", add = true, rows = 4, seconds = 2.0, size = 2.8, y = -47, screen = 1.15 },
+    release = { key = "wrath_release", add = true, rows = 4, seconds = 2.0, size = 3.3, y = -43, screen = 1.6 },
 }
 local wrathID, wrathCooling, wrathLast
 local wrathSeen = { start = 0, event = 0, cooldown = 0, secret = 0 }
@@ -657,6 +657,17 @@ local function Shot(part)
     flip:SetFlipBookFrameWidth(0)
     flip:SetFlipBookFrameHeight(0)
     part.group = g
+    part.tex = t
+end
+
+-- Holy Wrath fills the screen whatever the camera does (Petar, 29 Dec): `screen` is the
+-- picture's side as a share of the screen's height. Not an aura button, so allowed in a fight.
+local function Fill(part)
+    if not (part.screen and part.tex) then return end
+    local s = wrath:GetEffectiveScale()
+    if not (s and s > 0) then return end
+    local side = UIParent:GetHeight() * UIParent:GetEffectiveScale() / s * part.screen * (DB().wrathSize or 1)
+    pcall(part.tex.SetSize, part.tex, side, side)
 end
 
 -- `which`: "charge", "release" or nil to stop both. `test`: also when switched off.
@@ -669,6 +680,7 @@ local function Wrath(which, test)
     local db = DB()
     if not test and (not db.enabled or db.hide.holywrath or Away()) then return end
     wrath:SetAlpha(db.strength or 1)
+    Fill(WRATH[which])
     WRATH[which].group:Stop()
     WRATH[which].group:Play()
 end
@@ -885,6 +897,11 @@ M.slash = {
                 DB().top = math.min(400, math.max(-400, v))
                 if M.Fit then M.Fit() end
                 return ns:Print("effects seen from above now " .. DB().top .. " above the middle" .. (InCombatLockdown() and ", from the end of this fight" or ""))
+            end
+            if a == "wrath" and tonumber(b) then
+                DB().wrathSize = math.min(3, math.max(0.2, tonumber(b)))
+                ns:Print("Holy Wrath size x" .. DB().wrathSize .. " (1 = about the height of the screen)")
+                return M.PreviewWrath()
             end
             if a == "test" and b == "double" then return M.Double() end
             if a == "test" and (b == "holywrath" or b == "wrath") then return M.PreviewWrath() end
