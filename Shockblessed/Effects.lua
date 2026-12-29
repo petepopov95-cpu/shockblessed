@@ -44,7 +44,7 @@ M.LIST = {
     { key = "justice", rows = 8, label = "Seal of Justice", seal = true },
     { key = "fury", rows = 8, label = "Seal of Fury", seal = true },
     { key = "hexcalibur", rows = 8, label = "Hexcalibur", proc = "hexcalibur" },
-    { key = "soulforge", rows = 8, add = true, label = "Soulforge, 4 pieces", proc = "soulforge" },
+    { key = "soulforge", rows = 8, label = "Soulforge, 4 pieces", proc = "soulforge" },
     -- Auras: a thin sigil on the floor, wider than anything a seal draws
     -- (1.6: at 1.3 the thorn ring sat right against the Righteousness ring),
     -- centred on the feet (80 units below the middle), slow,
