@@ -239,6 +239,18 @@ function S.SetEffect(r, o)
     return { text = table.concat(parts, ", "), cost = cost, bonus = bonus, set = from or to }
 end
 
+--- What the set bonus that would go if slot `r` were emptied is worth: 0 when
+--- the piece is in no set, or the set has a piece to spare.
+function S.SetWorth(r)
+    local set = SetOfItem(r.id)
+    local e = set and S.setState and S.setState[set]
+    local v, GP = 0, ns.GearPresets
+    for _, b in ipairs(e and set.bonuses or {}) do
+        if b.n == e.n then v = v + (GP and GP.BonusValue(b) or 0) end
+    end
+    return v
+end
+
 -- How much better option `o` is than what slot `r` wears, set bonuses
 -- included. nil when either piece has no number.
 local function Net(r, o)
@@ -255,6 +267,13 @@ function S.HeldBack(r, o)
     local net, eff = Net(r, o)
     if not (eff and eff.cost > 0) then return false, net, eff end
     return net == nil or net <= 0, net, eff
+end
+
+--- Is raid piece `o` a step up from slot `r`? Not when a set bonus holds it
+--- back, nor when the numbers put it level with or behind the worn piece.
+function S.Beats(r, o)
+    local held, net = S.HeldBack(r, o)
+    return not held and (net == nil or net > 0.25)
 end
 
 local function Read(def)
@@ -315,6 +334,13 @@ function S.Compute()
                 end
                 r.opt = o or ro
                 r.grade = (o and o.grade) or (ro and ro.grade)
+                -- a worn piece that holds a set bonus up is graded with that
+                -- bonus: taking it off loses both
+                local base, GP = Score(r.opt), ns.GearPresets
+                r.setWorth = S.SetWorth(r)
+                if base and r.setWorth > 0 and r.grade ~= "X" and GP then
+                    r.grade = GP.Grade(-(base + r.setWorth))
+                end
                 local isTop = false
                 for _, t in ipairs(top) do if t == o then isTop = true end end
                 if isTop or r.grade == "S" then r.state = "bis"
@@ -356,7 +382,7 @@ function S.Compute()
                 end
             else
                 for _, o in ipairs(raid) do
-                    if o.grade == "S" and o.id ~= r.id and o.name ~= r.name and not (o.id and WornAnywhere(o.id)) and not S.HeldBack(r, o) then
+                    if o.grade == "S" and o.id ~= r.id and o.name ~= r.name and not (o.id and WornAnywhere(o.id)) and S.Beats(r, o) then
                         r.raidNext = o
                         break
                     end
@@ -619,8 +645,9 @@ local function QualityColor(q)
     return C.text[1], C.text[2], C.text[3]
 end
 
-local function GradeTag(o)
-    return o.grade and T.Hex(o.grade, o.grade .. " ") or ""
+local function GradeTag(o, grade)
+    grade = grade or o.grade
+    return grade and T.Hex(grade, grade .. " ") or ""
 end
 
 local function SlotTip(owner, r)
@@ -962,7 +989,7 @@ local function OptionRow(card, o, y, w, r)
     end
     local icon = T.Icon(f, 32, ItemIcon(o.id))
     icon:SetPoint("LEFT", 3, 0)
-    icon:SetEdge(T.GRADE[o.grade or ""] or C.bronze, 0.95)
+    icon:SetEdge(T.GRADE[(worn and r.grade) or o.grade or ""] or C.bronze, 0.95)
     if o.grade == "X" and icon.tex.SetDesaturated then icon.tex:SetDesaturated(true) end
 
     local bx = -4
@@ -991,7 +1018,8 @@ local function OptionRow(card, o, y, w, r)
     name:SetPoint("RIGHT", bx - 4, 0)
     local mark = worn and T.Hex("good", "   equipped") or (wornElsewhere and T.Hex("good", "   in the other slot"))
         or (bags and T.Hex("good", "   in your bags")) or ""
-    name:SetText(GradeTag(o) .. (o.grade == "X" and T.Hex("text3", o.name) or o.name) .. mark)
+    local worth = worn and Score(o) and r.setWorth or 0
+    name:SetText(GradeTag(o, worth > 0 and r.grade or nil) .. (o.grade == "X" and T.Hex("text3", o.name) or o.name) .. mark)
     local bits = {}
     if o.src then
         local d = o.drop
@@ -1026,6 +1054,7 @@ local function OptionRow(card, o, y, w, r)
     elseif o.gain and o.gain > 0.05 then bits[#bits + 1] = T.Hex("good", ("+%.1f over the best pre-raid piece"):format(o.gain))
     elseif o.gain then bits[#bits + 1] = ("%.1f against the best pre-raid piece"):format(o.gain)
     elseif o.dps then bits[#bits + 1] = ("%+.1f DPS"):format(o.dps) end
+    if worth > 0 then bits[#bits + 1] = T.Hex("good", ("+%.0f from your set bonus"):format(worth)) end
     if o.cost then bits[#bits + 1] = ("about %dg"):format(o.cost) end
     if o.req then bits[#bits + 1] = "needs " .. tostring(o.req) end
     local m = T.Text(f, "small")

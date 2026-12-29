@@ -860,7 +860,11 @@ function PL.Wanted()
             end
         end
         for _, o in ipairs(r.raid or {}) do
-            if o.grade == "S" and o.id ~= r.id then add(o, r, true) end
+            -- the slots scored by stats are sorted best first: only the first that beats yours
+            if o.grade == "S" and o.id ~= r.id and (not S.Beats or S.Beats(r, o)) then
+                add(o, r, true)
+                if o.gain then break end
+            end
         end
     end
     return out

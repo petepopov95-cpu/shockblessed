@@ -310,10 +310,12 @@ local raid = {
         { name = "Crown of the Hollow Queen", id = nil, grade = "B", by = {"ZK"}, src = "Barrow Deeps, Chillhowl" },
         { name = "Justice Crown", id = nil, grade = "B", by = {"WV"}, src = "Tier 1" } } },
     { slot = "Neck",      options = {
+        { name = "King's Covenant", id = 278495, grade = "S", by = {"SS"}, src = "Raid drop, Valdrus Blackthorne", check = true, note = "1.1% hit" },
         { name = "Gorget of Remorse", id = 278475, grade = "S", by = {"SS","MS","ZK"}, src = "Hyjal Summit, Nythus the Dreambound" },
         { name = "Shockseed Amulet", id = 278546, grade = "A", dps = -2.83, by = {"SS","ZK"}, src = "Hyjal Summit" },
         { name = "Nacreous Shell Necklace", id = 22403, grade = "A", by = {"CC","ZK"}, note = "Keeps 1% hit" } } },
     { slot = "Shoulders", options = {
+        { name = "Deepburn Mantle", id = 278946, grade = "S", by = {"SS"}, src = "Barrow Deeps, Umbrinoth", note = "1.5% hit" },
         { name = "Auroral Epaulets", id = 278607, grade = "S", by = {"SS","CC","ZK"}, src = "Barrow Deeps, Chillhowl", note = "~2% hit" },
         { name = "Justice Spaulders", id = 280929, grade = "A", by = {"MS","ZK"}, src = "Tier 1" },
         { name = "Pauldrons of the Hollow God", id = 278431, grade = "B", dps = -7.15, by = {"SS","ZK"}, src = "Hyjal Summit" } } },
@@ -322,6 +324,7 @@ local raid = {
         { name = "Eskhandar's Pelt", id = 18204, grade = "A", dps = -3.15, by = {"SS","ZK"}, src = "Barrow Deeps" },
         { name = "Omenfur Pelt", id = nil, grade = "B", by = {"ZK"}, src = "Barrow Deeps" } } },
     { slot = "Chest",     options = {
+        { name = "Convergence Plate", id = 278500, grade = "S", by = {"SS"}, src = "Hyjal Summit, Anara Chillwind", note = "1.2% expertise" },
         { name = "Justice Breastplate", id = 280928, grade = "S", by = {"SS","MS","ZK","WV"}, src = "Tier 1" },
         { name = "Starshaper Vestments", id = 278307, grade = "A", dps = -11.6, by = {"SS","CC","ZK"}, src = "Hyjal Summit" },
         { name = "Breastplate of the Drowned Moon", id = nil, grade = "B", by = {"ZK"}, src = "Barrow Deeps" } } },
@@ -330,12 +333,14 @@ local raid = {
         { name = "Dryad's Wrist Bindings", id = 19595, grade = "A", dps = -7.66, by = {"SS","ZK"} },
         { name = "Sky-Shorn Bracers", id = nil, grade = "B", by = {"ZK"}, src = "Hyjal Summit" } } },
     { slot = "Hands",     options = {
+        { name = "Gloves of Distant Self", id = 278971, grade = "S", by = {"SS"}, src = "Barrow Deeps, Del'lynar's Effects" },
         { name = "Huntmaster's Gauntlets", id = 278277, grade = "S", by = {"SS","ZK"}, src = "Hyjal Summit, Sylvestris Dusksong" },
         { name = "Justice Gauntlets", id = 280925, grade = "A", by = {"MS","CC","WV"}, src = "Tier 1",
           note = "CC links a crafted BoE version, id 273909", check = true },
         { name = "Gloves of Unbound Thought", id = 279485, grade = "A", dps = -3.55, by = {"SS","ZK"}, src = "Hyjal Summit" },
         { name = "Grips of Fading Life", id = nil, grade = "B", by = {"ZK"}, req = "Alliance list" } } },
     { slot = "Waist",     options = {
+        { name = "Moonsplitter Cord", id = 278308, grade = "S", by = {"SS"}, src = "Hyjal Summit, Anara Chillwind", note = "1% hit" },
         { name = "Girdle of the Drowned", id = 278424, grade = "S", by = {"SS","ZK"}, src = "Hyjal Summit, Old Gloomlurker" },
         { name = "Wildkeeper's Cord", id = 278204, grade = "S", dps = 0, by = {"SS","ZK"}, src = "Hyjal Summit" },
         { name = "Belt of the Archmage", id = 18405, grade = "A", by = {"CC"} },
@@ -348,9 +353,11 @@ local raid = {
         { name = "Champion's Legplates", id = 250598, grade = "A", dps = -3.37, by = {"SS","ZK"} },
         { name = "Undertow Legplates", id = 278932, grade = "B", by = {"WV"} } } },
     { slot = "Feet",      options = {
+        { name = "Direclaw Greaves", id = 278459, grade = "S", by = {"SS"}, src = "Hyjal Summit, Lady Starsong" },
         { name = "Justice Greaves", id = 280926, grade = "S", by = {"SS","MS","CC","ZK","WV"}, src = "Tier 1 token" },
         { name = "Phasewalkers", id = 278301, grade = "B", dps = -19.6, by = {"SS","ZK"}, src = "Hyjal Summit" } } },
     { slot = "Rings",     options = {
+        { name = "Band of Fallen Ambition", id = 280212, grade = "S", by = {"SS"}, src = "Raid drop, Valdrus Blackthorne", check = true, note = "1.6% hit" },
         { name = "Ring of Violet Diamonds", id = 278921, grade = "S", by = {"SS","MS","CC","ZK"}, src = "Barrow Deeps, Amethrax", note = "1% expertise" },
         { name = "Don Julio's Band", id = 19325, grade = "S", by = {"SS","ZK"} },
         { name = "Band of the Bound Wyrm", id = 278395, grade = "A", by = {"MS"}, src = "Hyjal Summit, Nythus" },
@@ -361,6 +368,7 @@ local raid = {
         { name = "Warden's Signet of Brilliance", id = 275982, grade = "B", dps = -5.91, by = {"SS","ZK"}, src = "The Watchers Exalted" } } },
     { slot = "Trinkets",  options = {
         { name = "Shard of the Scale", id = 17064, grade = "S", by = {"SS","ZK"}, src = "Onyxia", note = "Dragonkin-only spell damage" },
+        { name = "Bark of the Scale", id = 278476, grade = "S", by = {"SS"}, src = "Hyjal Summit, Nythus the Dreambound", note = "Dragonkin only: +33 spell damage, and +53 more with Shard of the Scale" },
         { name = "Prism of Duality", id = 278304, grade = "S", by = {"CC"}, src = "raid drop", note = "~1.2% hit" },
         { name = "Weakness Analyzer", id = 272438, grade = "A", by = {"SS","ZK","WV"}, note = "<1% behind Shard in SS" },
         { name = "Blackhand's Breadth", id = 13965, grade = "A", by = {"ZK"} },
@@ -370,8 +378,8 @@ local raid = {
         { name = "Blade of Hanna", id = 2801, grade = "S", by = {"SS","MS","ZK"}, check = true },
         { name = "Worldspine Maul", id = 278427, grade = "A", by = {"CC"}, src = "Hyjal Summit, The Wild King", note = "3.50 speed; CC's raid pick" },
         { name = "Abysswalker Greathammer", id = 280206, grade = "A", by = {"CC","WV"}, src = "Hyjal Summit, Gharalis the Abyssal", note = "Holy proc tripled vs Undead and Demons" },
-        { name = "Hexcalibur", id = 278661, grade = "A", by = {"CC"}, src = "Barrow Deeps, Well of Sorrow", note = "Slow 3.40 keeps its seal damage: the Seal of Righteousness tooltip says slower weapons cause more Holy damage per swing. Adds +13 Holy damage and a +50 spell damage proc; not simmed" },
-        { name = "Halberd of Regret", id = nil, grade = "B", by = {"ZK"}, src = "Hyjal Summit" } } },
+        { name = "Halberd of Regret", id = nil, grade = "B", by = {"ZK"}, src = "Hyjal Summit" },
+        { name = "Hexcalibur", id = 278661, grade = "C", dps = -33.0, by = {"SS","CC"}, src = "Barrow Deeps, Well of Sorrow", note = "SixtySim, 18 Dec, with Seal of Righteousness: 33 DPS behind Blade of Hanna. +28 Str, +16 Int and a +50 spell damage proc" } } },
     { slot = "Relic (libram)", options = {
         { name = "Libram of Law", id = 272435, grade = "S", by = {"SS","MS","CC","ZK"} },
         { name = "Libram of Infusion", id = 279248, grade = "A", dps = -2.16, by = {"SS","ZK","WV"} },
@@ -396,6 +404,15 @@ local sets = {
         { n = 4, text = "proc: up to 65 spell power for 10 s", procSp = 65 },
         { n = 5, text = "7% to silence a caster who hits you" },
         { n = 6, text = "+23 spell power", sp = 23 },
+      } },
+    -- Tier 1. Bonuses read on 2026-12-29 from wowhead.com/forever/item-set=2106.
+    -- The +36 attack power against Undead (4 pieces) is not counted.
+    { key = "justice", name = "Justice", slots = 6, ids = { 280930, 280929, 280928, 280925, 280927, 280926 },
+      bonuses = {
+        { n = 2, text = "1% attack and casting speed", haste = 1 },
+        { n = 3, text = "Hammer of Justice cooldown 5 s shorter" },
+        { n = 4, text = "+24 attack power, +36 more against Undead", ap = 24 },
+        { n = 5, text = "Judgement cooldown 0.5 s shorter" },
       } },
 }
 
@@ -496,7 +513,7 @@ local weapons = {
       src = "Blacksmithing 300 craft", check = true, note = "+28 SP, +18 Str, +27 Sta" },
     { name = "Blackblade of Shahram", id = 12592, speed = 3.50, dps = 59.4, req = 58, grade = "C",
       src = "Upper Blackrock Spire, General Drakkisath (~1%)", note = "Proc summons Shahram (random effects); no stats" },
-    { name = "Hexcalibur", id = 278661, speed = 3.40, dps = 67.1, grade = "A",
+    { name = "Hexcalibur", id = 278661, speed = 3.40, dps = 67.1, grade = "C", simDps = -33.0,
       src = "Barrow Deeps, Well of Sorrow", note = "+28 Str, +16 Int; proc up to +50 spell damage for 10 s" },
     { name = "Abysswalker Greathammer", id = 280206, speed = 3.60, dps = 67.1, grade = "A",
       src = "Hyjal Summit, Gharalis the Abyssal", note = "Holy proc 151-185, tripled vs Undead and Demons" },
