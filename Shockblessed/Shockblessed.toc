@@ -29,6 +29,7 @@ Theme.lua
 Charts.lua
 FG.lua
 SpellData.lua
+Bubble.lua
 Plates.lua
 Procs.lua
 Dashboard.lua

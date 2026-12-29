@@ -431,6 +431,7 @@ local ITEMS = {
         drag = function(f) return f.drag end, reset = Cmd("trinkets", "reset") },
     { key = "icon", label = "Revelation icon", frame = function() return _G.ShockblessedProcIcon end,
         reset = function(f) f:ClearAllPoints() f:SetPoint("CENTER", UIParent, "CENTER", 0, 180) return true end },
+    { key = "bubble", label = "Bubble warning", frame = function() return _G.ShockblessedBubbleWarning end, reset = Cmd("bubble", "reset") },
     { key = "stats", label = "Stats window", frame = function() return _G.ShockblessedStats end,
         reset = function(f) f:ClearAllPoints() f:SetPoint("RIGHT", UIParent, "RIGHT", -40, 0) return true end },
     { key = "tracker", label = "Activity tracker", frame = function() return _G.ShockblessedTracker end,

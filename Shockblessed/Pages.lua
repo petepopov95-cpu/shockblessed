@@ -1679,6 +1679,14 @@ local TABS = {
                 { draw = PlatePreview },
                 { button = "Test on visible plates", run = function() ns.commands.plates.run("test") end },
             } },
+            { "Bubbles", {
+                { path = "plates.bubble", text = "Red plate: do not attack an immune enemy",
+                    tip = "Divine Shield, Blessing of Protection, Ice Block and the like. In a fight the game hides enemy buffs and only tells big defensives apart, so Shield Wall and similar can turn red too." },
+                { path = "plates.bubbleWarn", text = "Warning on screen when it is your target" },
+                { path = "plates.bubbleAbsorb", text = "Red border for absorb shields too",
+                    tip = "Power Word: Shield, Ice Barrier, Mana Shield. You can break those, so this is off by default." },
+                { button = "Test for 8 seconds", run = function() ns.Bubble.Test() end },
+            } },
             { "Hammer of Wrath", {
                 { path = "plates.execute", text = "Light plates at 20% health or less",
                     tip = "The game evaluates the hidden health for the addon, so this works in combat without reading the number." },
@@ -1976,6 +1984,7 @@ function P.help(frame, width)
         { "Nameplates", {
             ColorWord(colors.demon) .. " = demon, " .. ColorWord(colors.undead) .. " = undead. You pick both colours in Settings, Nameplates.",
             "Tick at 20% health; a " .. ColorWord(colors.execute) .. " frame and a hammer icon mean Hammer of Wrath can be cast on that unit.",
+            "Bright red plate with DON'T ATTACK = that enemy is immune (Divine Shield, Ice Block and so on). /sb bubble check lists what the game can show in a fight.",
             "Box while stunned (off by default, for Seal of Command): Judgement of Command hits harder on a stunned unit.",
         } },
         { "Grades", {

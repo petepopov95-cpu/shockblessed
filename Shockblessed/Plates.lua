@@ -529,6 +529,7 @@ local function BuildOverlay()
     -- a plate that shows up mid-fight with the pool empty gets its stun
     -- container once the fight is over
     if not InCombatLockdown() then UseVariant(ov) end
+    if ns.Bubble then ns.Bubble.Build(ov) end
     built = built + 1
     return ov
 end
@@ -543,6 +544,7 @@ local function FillPool()
             UseVariant(ov)
             BindStun(ov)
         end
+        if ns.Bubble and not (ov.bubble and ov.bubble.engine) then ns.Bubble.Attach(ov) end
     end
 end
 
@@ -721,6 +723,7 @@ local function Attach(plate, unit)
     ov.hostile = ns.Plain(UnitCanAttack("player", unit)) ~= false
     ov.holy:Hide()
     BindStun(ov)
+    if ns.Bubble then ns.Bubble.Attach(ov) end
     Paint(ov)
     M.UpdateExecute(ov)
     ov:Show()
@@ -731,6 +734,7 @@ local function Detach(plate)
     local ov = byPlate[plate]
     if not ov then return end
     byPlate[plate] = nil
+    if ns.Bubble then ns.Bubble.Detach(ov, ov.unit) end
     ov.unit = nil
     ov.token = (ov.token or 0) + 1
     if ov.stun then
@@ -768,12 +772,16 @@ end
 local function RefreshAll()
     for _, ov in pairs(byPlate) do
         BindStun(ov)
+        if ns.Bubble then ns.Bubble.Attach(ov) end
         M.ApplyIconAlpha(ov)
         M.ApplyColors(ov)
         Paint(ov)
         M.UpdateExecute(ov)
     end
-    for _, ov in ipairs(free) do M.ApplyColors(ov) end
+    for _, ov in ipairs(free) do
+        M.ApplyColors(ov)
+        if ns.Bubble then ns.Bubble.Build(ov) end
+    end
 end
 
 -- A stun option changed: every overlay switches to the containers for the
@@ -994,6 +1002,7 @@ local function OnFaction(_, unit)
     local hostile = not ok or ns.Plain(can) ~= false
     if hostile == ov.hostile then return end
     ov.hostile = hostile
+    if ns.Bubble then ns.Bubble.Attach(ov) end
     Paint(ov)
     M.UpdateExecute(ov)
 end
