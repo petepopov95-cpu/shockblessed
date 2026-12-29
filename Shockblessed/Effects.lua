@@ -185,8 +185,12 @@ local function RefreshSlots()
             local s = slots[def.key]
             local ids = on and IDs(def) or nil
             local mark = ids and Fingerprint(ids)
+            if mark and def.aura then mark = mark .. "@" .. def.size end      -- its ring moved (see Lanes)
             if mark and (not s or s.mark ~= mark) then
                 if s and s.container then s.container:SetEnabled(false); s.container:Hide() end
+                for i = #drawn, 1, -1 do
+                    if drawn[i].def == def then table.remove(drawn, i) end
+                end
                 s = { mark = mark, container = BuildSlot(def, ids), on = true }
                 slots[def.key] = s
             end
@@ -223,6 +227,36 @@ local function LearnIDs()
         end
     end
     if found then RefreshSlots() end
+end
+
+-- Several auras at once (yours and other paladins') lie in rings that widen
+-- outward and never share a ring. Which auras are up can only be read outside
+-- a fight, so the rings are dealt there: the auras that are up take the
+-- inner rings in list order, the others the rings left over, so that one
+-- arriving in the middle of a fight still has a ring to itself.
+local LANES = { 1.6, 2.05, 2.6 }
+local function Lanes()
+    if not root or InCombatLockdown() or not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then return end
+    local up, rest = {}, {}
+    for _, def in ipairs(M.LIST) do
+        if def.aura then
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", def.label, "HELPFUL")
+            local there = ok and type(aura) == "table"
+            local t = there and up or rest
+            t[#t + 1] = def
+        end
+    end
+    local changed
+    local i = 0
+    for _, list in ipairs({ up, rest }) do
+        for _, def in ipairs(list) do
+            i = i + 1
+            local size = LANES[i] or (LANES[#LANES] + 0.5 * (i - #LANES))
+            if def.size ~= size then def.size = size; changed = true end
+        end
+    end
+    M.lanes = #up
+    if changed then RefreshSlots() end
 end
 
 -------------------------------------------------------------------------------
@@ -601,6 +635,7 @@ local function Build()
         if learnIn <= 0 then
             learnIn = 5                                             -- once a second
             pcall(LearnIDs)
+            pcall(Lanes)
         end
         if DB().zoom and not InCombatLockdown() then
             local z = Zoom()
@@ -668,6 +703,7 @@ M.dump = function()
         ("holy wrath: id=%s casts seen=%d released by event=%d by cooldown=%d hidden events=%d"):format(tostring(wrathID),
             wrathSeen.start, wrathSeen.event, wrathSeen.cooldown, wrathSeen.secret),
         ("zoom in a fight: pictures at %.2f of their size%s"):format(fight.ratio, fight.refused and ", REFUSED by the game" or ""),
+        ("aura rings: %d up"):format(M.lanes or 0),
         "spirit double: " .. (double and table.concat(double.took or {}, ", ") or "not tried yet"),
     }
 end
