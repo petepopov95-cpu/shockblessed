@@ -45,13 +45,14 @@ M.LIST = {
     { key = "fury", rows = 8, label = "Seal of Fury", seal = true },
     { key = "hexcalibur", rows = 8, label = "Hexcalibur", proc = "hexcalibur" },
     { key = "soulforge", rows = 8, add = true, label = "Soulforge, 4 pieces", proc = "soulforge" },
-    -- Auras: a thin sigil on the floor, wider than anything a seal draws,
+    -- Auras: a thin sigil on the floor, wider than anything a seal draws
+    -- (1.6: at 1.3 the thorn ring sat right against the Righteousness ring),
     -- centred on the feet (80 units below the middle), slow,
     -- because it is up for hours together with a seal.
-    { key = "retribution", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.9, label = "Retribution Aura", aura = true },
-    { key = "concentration", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.9, label = "Concentration Aura", aura = true },
+    { key = "retribution", rows = 4, fps = 8, size = 1.6, y = -80, alpha = 0.75, label = "Retribution Aura", aura = true },
+    { key = "concentration", rows = 4, fps = 8, size = 1.6, y = -80, alpha = 0.75, label = "Concentration Aura", aura = true },
     -- stand-in until it has art of its own: Concentration's glyph ring in pale gold
-    { key = "devotion", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.9, label = "Devotion Aura", aura = true },
+    { key = "devotion", rows = 4, fps = 8, size = 1.6, y = -80, alpha = 0.75, label = "Devotion Aura", aura = true },
 }
 
 local root                      -- holds everything; only its alpha changes in a fight
