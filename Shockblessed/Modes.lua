@@ -390,8 +390,17 @@ local function ChatSwitch(hide)
             cfg.visibilityOverride = "never"
             changed = true
         end
-    elseif next(chatHeld) or DB().chatWas ~= nil then
-        changed = PutChatBack(cfg)
+    else
+        if next(chatHeld) or DB().chatWas ~= nil then changed = PutChatBack(cfg) end
+        -- Seen live (29 Dec): the chat stayed hidden for good, with nothing of
+        -- ours remembered. However a "never" got left behind (EllesmereUI keeps
+        -- copies of its settings in profiles), no mode is hiding the chat now,
+        -- so it is taken off. While Modes is on, "never" on the chat is ours.
+        if cfg and cfg.visibilityOverride == "never" and DB().enabled then
+            cfg.visibilityOverride = nil
+            changed = true
+            ns:Diag("modes.chatStray", "a left-over hidden chat was put back")
+        end
     end
     if changed then
         local EUI = rawget(_G, "EllesmereUI")
