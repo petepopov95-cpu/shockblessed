@@ -681,11 +681,34 @@ local function WrathReleased(how)
     Wrath("release")
 end
 
+-- Consecration: a burst of holy fire around your feet when the spell goes off (Petar's clip,
+-- 29 Dec). Only the burst: the picture follows you, the real Consecration stays on the ground.
+-- Matched by name, so every rank counts.
+local CONSECRATION = { key = "consecration", label = "Consecration", add = true, rows = 4, seconds = 2.0, size = 2.0, y = -80 }
+local consSeen = 0
+local function Consecrate(test)
+    local g = CONSECRATION.group
+    if not g or not wrath then return end
+    local db = DB()
+    if not test and (not db.enabled or db.hide.consecration or Away()) then return end
+    wrath:SetAlpha(db.strength or 1)
+    g:Stop()
+    g:Play()
+end
+function M.PreviewConsecration() if wrath then M.Fit(); Consecrate(true) end end
+
 local function WrathEvent(event, _, _, spellID)
     spellID = ns.Plain(spellID)
     if spellID == nil then
         wrathSeen.secret = wrathSeen.secret + 1
         return
+    end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" and C_Spell and C_Spell.GetSpellName then
+        local ok, name = pcall(C_Spell.GetSpellName, spellID)
+        if ok and ns.Plain(name) == CONSECRATION.label then
+            consSeen = consSeen + 1
+            Consecrate()
+        end
     end
     if not wrathID or spellID ~= wrathID then return end
     if event == "UNIT_SPELLCAST_START" then
@@ -731,7 +754,9 @@ local function BuildWrath()
     wrath:EnableMouse(false)
     Shot(WRATH.charge)
     Shot(WRATH.release)
+    Shot(CONSECRATION)
     local ears = CreateFrame("Frame")
+    M.casts = ears
     ears:SetScript("OnEvent", function(_, event, ...)
         local ok, err = pcall(WrathEvent, event, ...)
         if not ok then ns:Diag("fx.wrath", tostring(err)) end
@@ -829,7 +854,7 @@ end
 
 M.slash = {
     fx = {
-        desc = "seal and proc effects: on, off, sharp on|off, round 1-2.6, top <number>, autoround on|off (experiment), test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
+        desc = "seal and proc effects: on, off, sharp on|off, round 1-2.6, top <number>, autoround on|off (experiment), test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, test consecration, or test double",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
             if a == "sharp" then
@@ -863,6 +888,7 @@ M.slash = {
             end
             if a == "test" and b == "double" then return M.Double() end
             if a == "test" and (b == "holywrath" or b == "wrath") then return M.PreviewWrath() end
+            if a == "test" and (b == "consecration" or b == "consecrate") then return M.PreviewConsecration() end
             if a == "test" then return M.Preview(b ~= "" and b or nil) end
             local v = ns:ParseToggle(args)
             if v == nil then v = not DB().enabled end
@@ -882,6 +908,7 @@ M.dump = function()
         #names > 0 and table.concat(names, " ") or "no slots yet",
         ("holy wrath: id=%s casts seen=%d released by event=%d by cooldown=%d hidden events=%d"):format(tostring(wrathID),
             wrathSeen.start, wrathSeen.event, wrathSeen.cooldown, wrathSeen.secret),
+        ("consecration: bursts shown=%d"):format(consSeen),
         ("zoom in a fight: pictures at %.2f of their size%s"):format(fight.ratio, fight.refused and ", REFUSED by the game" or ""),
         ("aura rings: %d up"):format(M.lanes or 0),
         "camera angle experiment: " .. (DB().autoround and (M.pitch and ((M.pitch.note or "nothing read yet") .. (M.pitch.refused and ", RESIZE REFUSED" or "")) or "on, nothing read yet") or "off"),

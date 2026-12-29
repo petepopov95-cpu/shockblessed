@@ -34,6 +34,8 @@ Plates.lua
 Procs.lua
 Dashboard.lua
 Effects.lua
+Mana.lua
+Killcard.lua
 Strikes.lua
 Modes.lua
 History.lua
