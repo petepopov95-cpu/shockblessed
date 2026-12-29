@@ -84,7 +84,7 @@ end
 -- Looking down also brings everything closer to the middle of the screen, where the camera's own
 -- turning point is: your feet lie right under it from straight above. The same number says by how
 -- much: 1 for the low camera the places were made for, 0 from straight above.
-local TOP = 0
+local TOP = 40           -- Petar set this himself on 29 Dec
 local AURA = { aura = true }
 local function Look()
     local tall = Tall(AURA)
