@@ -310,6 +310,75 @@ function M.Preview(key)
 end
 
 -------------------------------------------------------------------------------
+-- Spirit double (a trial, `/sb fx test double`): the player's own model,
+-- larger, pale and see-through, rising behind the character for a moment.
+-- Our own frame, not tied to any buff yet. Every model call is tried on its
+-- own, and `/sb dump` says which of them this client took.
+-------------------------------------------------------------------------------
+local DOUBLE_SIZE, DOUBLE_TIME = 1.8, 3.2
+local double
+
+local function Try(m, method, ...)
+    local fn = m[method]
+    local ok = type(fn) == "function" and pcall(fn, m, ...) or false
+    double.took[#double.took + 1] = method .. (ok and "" or " REFUSED")
+    return ok
+end
+
+local function Dress()
+    local m = double
+    m.took = {}
+    Try(m, "SetUnit", "player")
+    Try(m, "SetFacing", math.pi)                 -- seen from behind, like the character
+    Try(m, "SetDesaturation", 0.7)
+    Try(m, "SetModelAlpha", 0)
+    if CreateVector3D and CreateColor then
+        Try(m, "SetLight", true, { omnidirectional = false, point = CreateVector3D(0, 0, -1),
+            ambientIntensity = 1.0, ambientColor = CreateColor(0.75, 0.9, 1.0),
+            diffuseIntensity = 1.0, diffuseColor = CreateColor(1.0, 0.86, 0.5) })
+    end
+    ns:Diag("fx.double", table.concat(m.took, ", "))
+end
+
+function M.Double()
+    if not root then return end
+    if not double then
+        local ok, m = pcall(CreateFrame, "PlayerModel", "ShockblessedSpiritDouble", UIParent)
+        if not ok or not m then
+            ns:Diag("fx.double", "this client has no model frame for addons")
+            ns:Print("spirit double: this client will not give an addon a model frame")
+            return
+        end
+        double = m
+        m:SetFrameStrata("BACKGROUND")
+        m:EnableMouse(false)
+        m:Hide()
+        m:SetScript("OnUpdate", function(self, dt)
+            self.t = (self.t or 0) + dt
+            local t = self.t / DOUBLE_TIME
+            if t >= 1 then return self:Hide() end
+            -- quick in, slow out
+            local a = (t < 0.15 and t / 0.15 or 1 - (t - 0.15) / 0.85) * 0.55 * (DB().strength or 1)
+            pcall(self.SetModelAlpha, self, a)
+            pcall(self.SetAlpha, self, a)
+        end)
+    end
+    Fit()
+    -- the body is 155 units of the effects frame; feet 80 below its centre
+    local k = root:GetScale()
+    local _, cy = root:GetCenter()
+    local body = 155 * k
+    local side = body * DOUBLE_SIZE * 1.15
+    double:SetSize(side, side)
+    double:ClearAllPoints()
+    double:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", UIParent:GetWidth() / 2, ((cy or 0) - 80) * k - side * 0.06)
+    double.t = 0
+    double:SetAlpha(0)
+    double:Show()
+    Dress()
+end
+
+-------------------------------------------------------------------------------
 -- Module
 -------------------------------------------------------------------------------
 local function Build()
@@ -371,9 +440,10 @@ end
 
 M.slash = {
     fx = {
-        desc = "seal and proc effects: on, off, test, or test <name> (command, wisdom, hexcalibur ...)",
+        desc = "seal and proc effects: on, off, test, test <name> (command, wisdom, hexcalibur ...), or test double",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
+            if a == "test" and b == "double" then return M.Double() end
             if a == "test" then return M.Preview(b ~= "" and b or nil) end
             local v = ns:ParseToggle(args)
             if v == nil then v = not DB().enabled end
@@ -391,6 +461,7 @@ M.dump = function()
         ("enabled=%s when=%s strength=%s zoom=%s scale=%.2f alpha=%s"):format(tostring(DB().enabled), tostring(DB().when),
             tostring(DB().strength), tostring(Zoom()), root and root:GetScale() or 0, tostring(root and root.alpha)),
         #names > 0 and table.concat(names, " ") or "no slots yet",
+        "spirit double: " .. (double and table.concat(double.took or {}, ", ") or "not tried yet"),
     }
 end
 
