@@ -633,41 +633,71 @@ end
 -------------------------------------------------------------------------------
 M.WRATH = { key = "holywrath", label = "Holy Wrath" }
 local WRATH = {
-    charge = { key = "wrath_charge", add = true, rows = 4, seconds = 2.0, size = 2.8, y = -47, screen = 1.15 },
-    release = { key = "wrath_release", add = true, rows = 4, seconds = 2.0, size = 3.3, y = -43, screen = 1.6 },
+    charge = { key = "wrath_charge", add = true, rows = 4, seconds = 2.0, size = 2.8, y = -47, screen = 1.15, halves = true },
+    release = { key = "wrath_release", add = true, rows = 4, seconds = 2.0, size = 3.3, y = -43, screen = 1.6, halves = true },
 }
 local wrathID, wrathCooling, wrathLast
 local wrathSeen = { start = 0, event = 0, cooldown = 0, secret = 0 }
 
-local function Shot(part)
-    local t = Sheet(wrath, part, 1)
+-- one flipbook played once on texture `t`; `wait`: seconds it stays unseen first
+local function Book(t, rows, cols, seconds, wait)
     t:SetAlpha(0)
     local g = t:CreateAnimationGroup()
+    local order = 1
+    if wait then
+        local hold = g:CreateAnimation("Alpha")
+        hold:SetFromAlpha(0)
+        hold:SetToAlpha(0)
+        hold:SetDuration(wait)
+        hold:SetOrder(1)
+        order = 2
+    end
     local on = g:CreateAnimation("Alpha")
     on:SetFromAlpha(1)
     on:SetToAlpha(1)
     on:SetDuration(0.001)
-    on:SetOrder(1)
+    on:SetOrder(order)
     local flip = g:CreateAnimation("FlipBook")
-    flip:SetOrder(2)
-    flip:SetDuration(part.seconds)
-    flip:SetFlipBookRows(part.rows)
-    flip:SetFlipBookColumns(COLS)
-    flip:SetFlipBookFrames(part.rows * COLS)
+    flip:SetOrder(order + 1)
+    flip:SetDuration(seconds)
+    flip:SetFlipBookRows(rows)
+    flip:SetFlipBookColumns(cols)
+    flip:SetFlipBookFrames(rows * cols)
     flip:SetFlipBookFrameWidth(0)
     flip:SetFlipBookFrameHeight(0)
-    part.group = g
-    part.tex = t
+    return g
+end
+
+-- `halves`: drawn as large as the screen, so its 32 frames are 1024 px each, in two sheets of
+-- 4 x 4 (sb_fxw_<key>_a / _b.blp, 4096 px) played one after the other. `/sb fx sharp off` goes
+-- back to the one small sheet.
+local function Shot(part)
+    if part.halves and DB().sharp ~= false then
+        local a, b = Sheet(wrath, part, 1), Sheet(wrath, part, 1)
+        a:SetTexture(MEDIA .. "sb_fxw_" .. part.key .. "_a")
+        b:SetTexture(MEDIA .. "sb_fxw_" .. part.key .. "_b")
+        local ga = Book(a, 4, 4, part.seconds / 2)
+        local gb = Book(b, 4, 4, part.seconds / 2, part.seconds / 2)
+        part.texes = { a, b }
+        part.group = {
+            Stop = function() ga:Stop(); gb:Stop() end,
+            Play = function() ga:Play(); gb:Play() end,
+        }
+        return
+    end
+    local t = Sheet(wrath, part, 1)
+    part.group = Book(t, part.rows, COLS, part.seconds)
+    part.texes = { t }
 end
 
 -- Holy Wrath fills the screen whatever the camera does (Petar, 29 Dec): `screen` is the
 -- picture's side as a share of the screen's height. Not an aura button, so allowed in a fight.
 local function Fill(part)
-    if not (part.screen and part.tex) then return end
+    if not (part.screen and part.texes) then return end
     local s = wrath:GetEffectiveScale()
     if not (s and s > 0) then return end
     local side = UIParent:GetHeight() * UIParent:GetEffectiveScale() / s * part.screen * (DB().wrathSize or 1)
-    pcall(part.tex.SetSize, part.tex, side, side)
+    for _, t in ipairs(part.texes) do pcall(t.SetSize, t, side, side) end
 end
 
 -- `which`: "charge", "release" or nil to stop both. `test`: also when switched off.
