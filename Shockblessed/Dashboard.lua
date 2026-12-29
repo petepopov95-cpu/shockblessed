@@ -12,6 +12,9 @@
 --   * while Revelation is up Holy Shock glows and Divine Favor says "hold"
 --   * in "Move buttons" it can be reshaped: a corner to pull and a small panel
 --     with the shape, size, icons in a row, spacing and a gap in the middle
+--   * the shape it comes with is the crescent: the author's painted band
+--     under the character, the seal in its middle plate and five spells on
+--     the plates of each side; a spell coming back pops into its plate
 --
 -- What this client lets an addon know in a fight:
 --   * whether a cooldown runs (isActive, isOnGCD, isEnabled) and whether a
@@ -27,6 +30,17 @@ ns.Dashboard = M
 
 local TILE, SMALL, GAP, PER_ROW = 48, 30, 8, 4
 local MIN_SCALE, MAX_SCALE = 0.5, 2
+-- The crescent: the painted band (Media\sb_ui_crescent, 1024 x 512) and where
+-- its plates are, in pixels of that picture. Sizes are shares of its width.
+local CRESCENT = {
+    width = 460,                    -- on a screen 1080 high; fits between the unit frames and above the bars
+    y = -321,                       -- its middle, from the middle of the screen
+    seal = { 512, 336, 0.075 },     -- x, y, size: the seal in the big middle plate
+    last = { 512, 428, 0.046, 0.058 }, -- the small row under it: x, y, size, step
+    tile = 0.053,                   -- a spell on a side plate: as large as the narrowest plates allow
+    -- the side plates, nearest the middle first: distance from the middle, and y
+    side = { { 200, 340 }, { 270, 300 }, { 337, 255 }, { 392, 208 }, { 428, 152 } },
+}
 local QUIET = 0.65                  -- how solid the small utility row is, in a fight too
 local SEALS = {
     "Seal of Righteousness", "Seal of Command", "Seal of the Crusader",
@@ -76,6 +90,18 @@ local healthFails, healthVia = 0, "not used yet"
 local HEALTH_GIVE_UP = 10           -- refusals before the bottom row goes back to "always shown"
 
 local function DB() return ns.db.dashboard end
+
+-- "crescent" unless rows were chosen
+local function Shape() return DB().shape == "rows" and "rows" or "crescent" end
+-- The crescent is sized for a screen 1080 units high; on another it keeps
+-- the same share of the screen.
+local function Screen()
+    local h = tonumber(UIParent:GetHeight()) or 1080
+    local k = h / 1080
+    return (k > 0.3 and k < 3) and k or 1
+end
+-- each shape keeps its own place on the screen
+local function PlaceKey() return Shape() == "crescent" and "dashCrescent" or "dashSquare" end
 
 -- The unit a bar press goes to: with hover casting on, the enemy under the
 -- cursor; else your target.
@@ -150,6 +176,32 @@ local function NewTile(parent, size)
     fade:SetFromAlpha(1)
     fade:SetToAlpha(0)
     fade:SetDuration(0.6)
+    -- the crescent's pop: a ring of light that opens out of the plate and is gone
+    local ring = top:CreateTexture(nil, "OVERLAY", nil, 3)
+    ring:SetTexture(MEDIA .. "sb_ui_pop")
+    ring:SetBlendMode("ADD")
+    ring:SetPoint("CENTER")
+    ring:SetSize(size * 2.1, size * 2.1)
+    ring:SetAlpha(0)
+    local ok, pop = pcall(function()
+        local g = ring:CreateAnimationGroup()
+        local grow = g:CreateAnimation("Scale")
+        grow:SetScaleFrom(0.45, 0.45)
+        grow:SetScaleTo(1.15, 1.15)
+        grow:SetDuration(0.45)
+        grow:SetSmoothing("OUT")
+        local show = g:CreateAnimation("Alpha")
+        show:SetFromAlpha(0)
+        show:SetToAlpha(0.95)
+        show:SetDuration(0.1)
+        local leave = g:CreateAnimation("Alpha")
+        leave:SetFromAlpha(0.95)
+        leave:SetToAlpha(0)
+        leave:SetStartDelay(0.15)
+        leave:SetDuration(0.4)
+        return g
+    end)
+    t.pop = ok and pop or nil
     return t
 end
 
@@ -452,7 +504,10 @@ local function PaintAll(live)
             t.near = near
         end
         if ready ~= t.ready then
-            if ready and near and t.ready == false and not arranging then t.flash:Stop(); t.flash:Play() end
+            if ready and near and t.ready == false and not arranging then
+                t.flash:Stop(); t.flash:Play()
+                if t.pop and Shape() == "crescent" then t.pop:Stop(); t.pop:Play() end
+            end
             t.ready = ready
         end
     end
@@ -502,7 +557,11 @@ end
 -- right. With a middle gap every row is split in two wings around it, so
 -- your character (and the seal effects) stay in view between them.
 -- Out of combat only: the engine's aura slots hang on these frames.
+local LayoutCrescent
+
 local function Layout()
+    if bar.band then bar.band:SetShown(Shape() == "crescent") end
+    if Shape() == "crescent" then return LayoutCrescent() end
     local db = DB()
     local gap, align = db.gap or GAP, db.align or "center"
     local perRow = math.max(1, math.min(db.perRow or PER_ROW, #mainTiles))
@@ -517,6 +576,8 @@ local function Layout()
     local function Put(list, from, to, size, x)
         for i = from, to do
             local t = list[i]
+            pcall(t.SetScale, t, 1)                     -- the crescent makes them smaller
+            t.key:SetFont(STANDARD_TEXT_FONT, math.max(13, math.floor(t.size * 0.36)), "THICKOUTLINE")
             t:ClearAllPoints()
             t:SetPoint("TOPLEFT", bar, "TOP", x, -y)
             t:Show()
@@ -541,6 +602,45 @@ local function Layout()
     Rows(mainTiles, TILE, perRow)
     Rows(lastTiles, SMALL, split and fit * 2 or fit)
     bar:SetSize(width, math.max(TILE, y - gap))
+end
+
+-- The crescent. The band is drawn at `width` and every icon sits in the
+-- middle of a plate: the seal in the big one with the emergency row under
+-- it, the other spells outwards from it in the order of your bars, the first
+-- half on the left. Icons are the same tiles as in the rows, scaled.
+LayoutCrescent = function()
+    local C = CRESCENT
+    local W = C.width * Screen()
+    local k = W / 1024                              -- picture pixels to our units
+    bar:SetSize(W, W / 2)
+    local function At(t, px, py, side)
+        local want = side / t.size
+        pcall(t.SetScale, t, want)                  -- refused in a fight: then it keeps its size
+        local s = t:GetScale() or 1
+        if not (s > 0) then s = 1 end
+        t.key:SetFont(STANDARD_TEXT_FONT, math.max(13, math.floor(11 / s + 0.5)), "THICKOUTLINE")
+        t:ClearAllPoints()
+        t:SetPoint("CENTER", bar, "TOPLEFT", px * k / s, -py * k / s)
+        t:Show()
+    end
+    local spells = {}
+    for _, t in ipairs(mainTiles) do
+        if t == sealTile then At(t, C.seal[1], C.seal[2], C.seal[3] * W) else spells[#spells + 1] = t end
+    end
+    local left = math.ceil(#spells / 2)
+    for i, t in ipairs(spells) do
+        -- on the left the first spell is the outermost, so the row still reads left to right
+        local plate = C.side[i <= left and (left - i + 1) or (i - left)]
+        if plate then
+            At(t, 512 + (i <= left and -plate[1] or plate[1]), plate[2], C.tile * W)
+        else
+            t:Hide()                                -- more spells than plates (cannot happen with ten)
+        end
+    end
+    local n = #lastTiles
+    for i, t in ipairs(lastTiles) do
+        At(t, C.last[1] + (i - (n + 1) / 2) * C.last[4] * 1024, C.last[2], C.last[3] * W)
+    end
 end
 
 local function BuildSpellTiles()
@@ -660,8 +760,11 @@ end
 local function ApplyPosition()
     if InCombatLockdown() then return ns:AfterCombat("dash-place", ApplyPosition) end
     local scale = DB().scale or 1
-    local p = ns.cdb.dashSquare
+    local p = ns.cdb[PlaceKey()]
     if p and not p.s then p.s = scale end          -- saved before `s` existed
+    if not p and Shape() == "crescent" then
+        p = { point = "CENTER", x = 0, y = CRESCENT.y * Screen(), s = 1 }
+    end
     p = p or { point = "CENTER", x = 0, y = -130, s = 1 }
     local k = p.s / scale
     bar:SetScale(scale)
@@ -676,7 +779,7 @@ local function SavePlace(point)
     local s = bar:GetScale()
     local fx = point:find("LEFT") and 0 or point:find("RIGHT") and 1 or 0.5
     local fy = point:find("BOTTOM") and 0 or point:find("TOP") and 1 or 0.5
-    ns.cdb.dashSquare = { point = point, s = s,
+    ns.cdb[PlaceKey()] = { point = point, s = s,
         x = left + bar:GetWidth() * fx - UIParent:GetWidth() * fx / s,
         y = bottom + bar:GetHeight() * fy - UIParent:GetHeight() * fy / s }
 end
@@ -693,16 +796,18 @@ function M.Refresh()
 end
 
 -- What move mode puts back on Cancel (Macros.lua asks for it).
-local SHAPE = { "scale", "perRow", "gap", "align", "middle" }
+local SHAPE = { "shape", "scale", "perRow", "gap", "align", "middle" }
 function M.Snapshot()
-    local s = { place = ns.cdb.dashSquare and ns.Settings.Copy(ns.cdb.dashSquare) }
+    local key = PlaceKey()
+    local s = { key = key, place = ns.cdb[key] and ns.Settings.Copy(ns.cdb[key]) }
     for _, k in ipairs(SHAPE) do s[k] = DB()[k] end
     return s
 end
 
 --- Returns true when something was different.
 function M.Restore(s)
-    local a, b = s.place or {}, ns.cdb.dashSquare or {}
+    local key = s.key or "dashSquare"
+    local a, b = s.place or {}, ns.cdb[key] or {}
     local changed = a.point ~= b.point or a.x ~= b.x or a.y ~= b.y
     for _, k in ipairs(SHAPE) do
         if DB()[k] ~= s[k] then
@@ -711,7 +816,7 @@ function M.Restore(s)
         end
     end
     if not changed then return false end
-    ns.cdb.dashSquare = s.place
+    ns.cdb[key] = s.place
     if bar then
         Layout()
         M.Refresh()
@@ -764,13 +869,16 @@ local function BuildPanel()
     local function Set(key) return function(v) ns:SetOption("dashboard." .. key, v) end end
     -- the four shapes only set the options below them
     local SHAPES = {
-        block = { perRow = 4, middle = 0 }, line = { perRow = #SPELLS + 1, middle = 0 },
-        column = { perRow = 1, middle = 0 }, sides = { perRow = 4, middle = 240 },
+        crescent = { shape = "crescent" },
+        block = { shape = "rows", perRow = 4, middle = 0 }, line = { shape = "rows", perRow = #SPELLS + 1, middle = 0 },
+        column = { shape = "rows", perRow = 1, middle = 0 }, sides = { shape = "rows", perRow = 4, middle = 240 },
     }
     controls[1] = T.Choice(panel, "Shape", {
+        { value = "crescent", text = "Crescent" },
         { value = "block", text = "Block" }, { value = "line", text = "One line" },
         { value = "column", text = "Column" }, { value = "sides", text = "Both sides" },
     }, function()
+        if Shape() == "crescent" then return "crescent" end
         local n = DB().perRow or PER_ROW
         if n <= 1 then return "column" end
         if (DB().middle or 0) > 0 then return "sides" end
@@ -852,7 +960,7 @@ local function BuildGrip(grab)
     end
     grip:SetScript("OnMouseDown", function(_, button)
         if button ~= "LeftButton" or from or InCombatLockdown() then return end
-        local point = (ns.cdb.dashSquare or {}).point or "CENTER"
+        local point = (ns.cdb[PlaceKey()] or {}).point or "CENTER"
         SavePlace("TOPLEFT")
         ApplyPosition()
         from = { point = point, scale = bar:GetScale(), reach = math.max(1, Reach()) }
@@ -889,7 +997,7 @@ local function Build()
         dragging = false
         bar:StopMovingOrSizing()
         local point, _, _, x, y = bar:GetPoint()
-        ns.cdb.dashSquare = { point = point, x = math.floor(x + 0.5), y = math.floor(y + 0.5), s = bar:GetScale() }
+        ns.cdb[PlaceKey()] = { point = point, x = math.floor(x + 0.5), y = math.floor(y + 0.5), s = bar:GetScale() }
         PlacePanel()
     end
     grab:SetScript("OnDragStart", function() dragging = true; bar:StartMoving() end)
@@ -900,6 +1008,12 @@ local function Build()
         ns.Mover.Mark(grab, "Ready spells")
         for _, r in ipairs(grab.sbMoveMark or {}) do r:Show() end    -- also after /sb dash unlock
     end
+
+    -- the painted band of the crescent, behind the icons
+    bar.band = bar:CreateTexture(nil, "BACKGROUND")
+    bar.band:SetTexture(MEDIA .. "sb_ui_crescent")
+    bar.band:SetAllPoints()
+    bar.band:Hide()
 
     sealTile = BuildSealTile()
     BuildSpellTiles()
@@ -951,7 +1065,8 @@ M.events = {
 
 M.onOptionChanged = function(path)
     if path:find("^dashboard%.hide") then Rebuild() end
-    if bar and (path == "dashboard.perRow" or path == "dashboard.gap" or path == "dashboard.align" or path == "dashboard.middle") then
+    if bar and (path == "dashboard.perRow" or path == "dashboard.gap" or path == "dashboard.align"
+        or path == "dashboard.middle" or path == "dashboard.shape") then
         ns:AfterCombat("dash-layout", Layout)
     end
     if path:find("^dashboard%.") then M.Refresh() end
@@ -959,14 +1074,17 @@ end
 
 M.slash = {
     dash = {
-        desc = "ready square: on, off, lock, unlock or reset",
+        desc = "ready square: on, off, lock, unlock, reset, crescent or rows",
         run = function(args)
             local a = (args or ""):match("^%s*(%S*)"):lower()
             if a == "lock" or a == "unlock" then
                 ns:SetOption("dashboard.locked", a == "lock")
                 ns:Print("ready square " .. a .. "ed")
+            elseif a == "crescent" or a == "rows" then
+                ns:SetOption("dashboard.shape", a)
+                ns:Print("ready square shape: " .. a)
             elseif a == "reset" then
-                ns.cdb.dashSquare = nil
+                ns.cdb[PlaceKey()] = nil
                 M.Refresh()
             else
                 local v = ns:ParseToggle(args)
@@ -983,8 +1101,8 @@ M.dump = function()
     for _, t in ipairs(M.order or {}) do names[#names + 1] = (t.name or "Seal") .. "=" .. (t.key and t.key:GetText() or "") end
     for _, t in ipairs(tiles) do if t.ready then ready[#ready + 1] = t.name end end
     return {
-        ("enabled=%s locked=%s fighting=%s tiles=%d seal=%s"):format(tostring(DB().enabled), tostring(DB().locked),
-            tostring(fighting), #tiles, sealTile and sealTile.container and "engine" or "none"),
+        ("enabled=%s locked=%s fighting=%s tiles=%d seal=%s shape=%s"):format(tostring(DB().enabled), tostring(DB().locked),
+            tostring(fighting), #tiles, sealTile and sealTile.container and "engine" or "none", Shape()),
         "order: " .. table.concat(names, ", "),
         "ready: " .. table.concat(ready, ", "),
         ("presses go to: %s; range dim %s; boss fight %s"):format(ns.CastUnit(),
