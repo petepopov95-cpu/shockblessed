@@ -39,18 +39,21 @@ local DEFAULTS = {
     strength = 0.9,
     where = "auto",             -- "auto" (pointer when a unit is under it, else the target), "pointer", "target"
     hide = {},                  -- [key] = true: no strike for that spell
+    drop = "auto",              -- how far under the nameplate the enemy's body is: "auto" or pixels
 }
+local DROP_FIXED = 80           -- when the nameplate's place cannot be read
+local DROP_SHARE = 0.45         -- "auto": this share of the way from the nameplate down to your own character
 
 -- key: the painted icon (sb_spell_<key>) and the sheet (sb_strike_<key>).
--- at = "target": this one goes over the enemy's nameplate whenever there is
--- one, wherever the pointer is.
+-- at = "target": a blow that lands on the enemy. It goes on the enemy's body
+-- whenever it has a nameplate, wherever the pointer is.
 M.LIST = {
     { name = "Holy Shock", key = "holyshock", color = { 1.00, 0.85, 0.45 } },
     { name = "Judgement", key = "judgement", color = { 1.00, 0.82, 0.35 }, at = "target" },
     { name = "Exorcism", key = "exorcism", color = { 1.00, 0.55, 0.20 } },
     { name = "Hammer of Wrath", key = "hammerofwrath", color = { 0.50, 0.80, 1.00 } },
-    { name = "Hammer of Justice", key = "hammerofjustice", color = { 0.50, 0.70, 1.00 } },
-    { name = "Holy Strike", key = "holystrike", color = { 1.00, 0.85, 0.40 } },
+    { name = "Hammer of Justice", key = "hammerofjustice", color = { 0.50, 0.70, 1.00 }, at = "target" },
+    { name = "Holy Strike", key = "holystrike", color = { 1.00, 0.85, 0.40 }, at = "target" },
     { name = "Flash of Light", key = "flashoflight", color = { 1.00, 0.90, 0.60 } },
     { name = "Holy Light", key = "holylight", color = { 1.00, 0.88, 0.50 } },
     { name = "Cleanse", key = "cleanse", color = { 0.60, 1.00, 0.80 } },
@@ -62,7 +65,7 @@ M.LIST = {
 -- width as a multiple of the icon size.
 M.SHEETS = {
     holyshock = { rows = 4, cols = 8, seconds = 0.7, size = 2.6 },
-    judgement = { rows = 4, cols = 8, seconds = 0.5, size = 2.4 },          -- short, and over the enemy (`at`)
+    judgement = { rows = 4, cols = 8, seconds = 0.5, size = 2.4 },          -- short, and on the enemy (`at`)
     exorcism = { rows = 4, cols = 8, seconds = 0.9, size = 2.6 },           -- one of the clip's two columns
     hammerofjustice = { rows = 4, cols = 8, seconds = 0.8, size = 2.4 },
     holystrike = { rows = 4, cols = 8, seconds = 0.7, size = 2.6 },
@@ -105,13 +108,39 @@ local function Remember()
     sent = { x = x, y = y, hover = Hovering(), at = GetTime() }
 end
 
+-- A nameplate floats over the enemy's head, so a strike drawn on it covers
+-- the health bar and hits nothing. The body is under it: how far depends on
+-- the enemy's size and the camera, which an addon cannot know. In a melee
+-- fight the enemy stands between its nameplate and your own character, so
+-- "auto" goes a share of that way down. Where the plate's place is hidden,
+-- a fixed distance is used.
+local function Drop(plate)
+    local drop = DB().drop
+    if type(drop) == "number" then return drop end
+    local ok, d = pcall(function()
+        local _, py = plate:GetCenter()
+        py = Plain(py)
+        local ps, us = Plain(plate:GetEffectiveScale()), UIParent:GetEffectiveScale()
+        local _, cy = UIParent:GetCenter()
+        if type(py) ~= "number" or type(ps) ~= "number" or type(cy) ~= "number" or us <= 0 then return nil end
+        local gap = py * ps / us - (cy - 40)            -- from the plate down to your character's middle
+        return math.min(260, math.max(40, gap * DROP_SHARE))
+    end)
+    return ok and type(d) == "number" and d or DROP_FIXED
+end
+
+local function OnTarget(f)
+    local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
+    if not okP or not plate then return false end
+    return pcall(f.SetPoint, f, "CENTER", plate, "CENTER", 0, -Drop(plate)) and true or false
+end
+
 -- Puts `f` where the spell went. Returns false when there is no such place.
 local function Place(f, def)
     local where = DB().where
     if def and def.at == "target" and where ~= "pointer" then
         f:ClearAllPoints()
-        local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
-        if okP and plate and pcall(f.SetPoint, f, "CENTER", plate, "CENTER", 0, 0) then return true end
+        if OnTarget(f) then return true end
     end
     local s = sent
     if not s or GetTime() - s.at > SENT_FOR then
@@ -124,9 +153,7 @@ local function Place(f, def)
         f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", s.x, s.y)
         return true
     end
-    local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
-    if okP and plate and pcall(f.SetPoint, f, "CENTER", plate, "CENTER", 0, 0) then return true end
-    return false
+    return OnTarget(f)
 end
 
 -------------------------------------------------------------------------------
@@ -393,7 +420,7 @@ local WHERE = { auto = true, pointer = true, target = true }
 
 M.slash = {
     strike = {
-        desc = "cast strikes: on, off, test, test <spell>, size <30-120>, where auto|pointer|target",
+        desc = "cast strikes: on, off, test, test <spell>, size <30-120>, where auto|pointer|target, drop auto|<0-300>",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
             if a == "test" then
@@ -406,6 +433,12 @@ M.slash = {
                 if not n or n < 30 or n > 120 then return ns:Print("size is a number from 30 to 120") end
                 ns:SetOption("strikes.size", n)
                 return ns:Print("cast strikes size " .. n)
+            end
+            if a == "drop" then
+                local n = tonumber(b)
+                if b ~= "auto" and (not n or n < 0 or n > 300) then return ns:Print("drop is auto, or a number from 0 to 300") end
+                ns:SetOption("strikes.drop", n or "auto")
+                return ns:Print("cast strikes land " .. (n and (n .. " under the nameplate") or "on the enemy's body (auto)"))
             end
             if a == "where" then
                 if not WHERE[b] then return ns:Print("where is auto, pointer or target") end
@@ -425,8 +458,8 @@ M.dump = function()
     local known = 0
     for _, def in ipairs(M.LIST) do if def.id then known = known + 1 end end
     return {
-        ("enabled=%s where=%s size=%s spells=%d/%d"):format(tostring(db.enabled), tostring(db.where),
-            tostring(db.size), known, #M.LIST),
+        ("enabled=%s where=%s size=%s drop=%s spells=%d/%d"):format(tostring(db.enabled), tostring(db.where),
+            tostring(db.size), tostring(db.drop), known, #M.LIST),
         ("by event=%d by cooldown=%d hidden events=%d shown=%d no place=%d"):format(
             counts.event, counts.cooldown, counts.secret, counts.shown, counts.nowhere),
     }
