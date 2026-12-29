@@ -61,7 +61,7 @@ local function KnownDuration()
 end
 
 -- The icon's look: icon, pulsing glow and the name under it.
-local function Decorate(parent, withIcon, labelText, texture, calm)
+local function Decorate(parent, withIcon, labelText, texture, calm, art)
     local icon = parent:CreateTexture(nil, "ARTWORK")
     icon:SetAllPoints()
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -74,6 +74,15 @@ local function Decorate(parent, withIcon, labelText, texture, calm)
     glow:SetTexture("Interface\\SpellActivationOverlay\\IconAlert")
     glow:SetTexCoord(0.00781250, 0.50781250, 0.27734375, 0.52734375)
     glow:SetBlendMode("ADD")
+    if art then      -- painted icons: a pale blue halo behind the picture, its bright ring on the icon's edge
+        local out = math.floor(DB().size * 0.3)
+        glow:SetDrawLayer("BACKGROUND")
+        glow:ClearAllPoints()
+        glow:SetPoint("TOPLEFT", -out, out)
+        glow:SetPoint("BOTTOMRIGHT", out, -out)
+        glow:SetDesaturated(true)
+        glow:SetVertexColor(0.55, 0.9, 1)
+    end
     local pulse = glow:CreateAnimationGroup()
     local a = pulse:CreateAnimation("Alpha")
     a:SetFromAlpha(1)
@@ -473,7 +482,7 @@ local function BuildExtra(def)
                 b:EnableMouse(false)
                 b:SetSize(DB().size, DB().size)
                 b:SetPoint("CENTER", c, "CENTER")
-                b:SetIcon(Decorate(b, false, def.label, nil, def.calm))
+                b:SetIcon(Decorate(b, false, def.label, nil, def.calm, def.art))
                 if def.art then
                     local art = b:CreateTexture(nil, "ARTWORK", nil, 1)
                     art:SetAllPoints()
