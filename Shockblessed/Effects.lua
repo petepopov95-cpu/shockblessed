@@ -57,6 +57,8 @@ local show                      -- the preview's own frame
 local previewing = false
 local fighting = false
 local zoomSeen
+local drawn = {}                -- the pictures inside engine slots: { t = texture, owner = button, def = }
+local fight = { ratio = 1, refused = false }   -- following the camera during a fight (see FitFight)
 
 local function DB() return ns.db.effects end
 
@@ -100,7 +102,7 @@ local function Draw(owner, def)
 
     -- Nothing else is drawn: a still or a growing copy of the picture over the
     -- moving one read as a second effect on top (Petar, 29 Dec).
-    return { { run, "AddAuraShownAnimation" } }
+    return { { run, "AddAuraShownAnimation" } }, loop
 end
 
 -------------------------------------------------------------------------------
@@ -137,7 +139,9 @@ local function BuildSlot(def, ids)
             b:EnableMouse(false)
             b:SetAllPoints(c)
             local how = {}
-            for _, g in ipairs(Draw(b, def)) do
+            local groups, loop = Draw(b, def)
+            drawn[#drawn + 1] = { t = loop, owner = b, def = def }
+            for _, g in ipairs(groups) do
                 local group, method = g[1], g[2]
                 local add = b[method] or b.AddAuraShownAnimation
                 local okA, errA = false, "no such method on this client"
@@ -197,16 +201,56 @@ local function Zoom()
     return type(z) == "number" and z or nil
 end
 
+-- the scale that fits camera distance `z`, and the frame's place in its own units
+local function Wanted(z)
+    local db = DB()
+    local height = UIParent:GetHeight() or 768
+    local scale = height / (VIEW * math.max(z, 3)) / UNITS_PER_YARD
+    scale = math.min(2, math.max(0.25, scale)) * (db.size or 1)
+    -- offsets are in the frame's own scale, so the body stays covered at any distance
+    return scale, (-BODY_BELOW + (db.height or 0) / 100 * 2) * UNITS_PER_YARD
+end
+
+-- Each slot's picture at `ratio` times its normal size, as if the frame around it had been scaled.
+local function Resize(ratio, rootY)
+    for _, d in ipairs(drawn) do
+        local side = CANVAS * (d.def.size or 1) * ratio
+        d.t:SetSize(side, side)
+        d.t:SetPoint("CENTER", d.owner, "CENTER", 0, rootY * (ratio - 1) + (d.def.y or 0) * ratio)
+    end
+end
+
+-- During a fight the frame around the engine's slots may not be scaled, so
+-- the camera is followed by resizing the pictures themselves, which are our
+-- own textures. Should the client refuse that too, it is not tried again
+-- until the next reload and the size stays as it was when the fight began.
+local function FitFight()
+    if fight.refused or not root or not DB().zoom then return end
+    local z = Zoom()
+    if not z or math.abs(z - (zoomSeen or 0)) <= 0.15 then return end
+    zoomSeen = z
+    local scale, y = Wanted(z)
+    local ratio = scale / root:GetScale()
+    local ok, err = pcall(Resize, ratio, y)
+    if ok then
+        fight.ratio = ratio
+        if wrath then pcall(wrath.SetScale, wrath, scale) end       -- a plain frame of ours
+    else
+        fight.refused = true
+        ns:Diag("fx.fightzoom", "refused: " .. tostring(err))
+    end
+end
+
 local function Fit()
     if not root or InCombatLockdown() then return end
     local db = DB()
     local z = db.zoom and Zoom() or 12
     zoomSeen = z
-    local height = UIParent:GetHeight() or 768
-    local scale = height / (VIEW * math.max(z, 3)) / UNITS_PER_YARD
-    scale = math.min(2, math.max(0.25, scale)) * (db.size or 1)
-    -- offsets are in the frame's own scale, so the body stays covered at any distance
-    local y = (-BODY_BELOW + (db.height or 0) / 100 * 2) * UNITS_PER_YARD
+    local scale, y = Wanted(z)
+    if fight.ratio ~= 1 then
+        fight.ratio = 1
+        pcall(Resize, 1, y)
+    end
     for _, f in ipairs({ root, show, wrath }) do
         f:SetScale(scale)
         f:ClearAllPoints()
@@ -516,6 +560,8 @@ local function Build()
         if DB().zoom and not InCombatLockdown() then
             local z = Zoom()
             if z and math.abs(z - (zoomSeen or 0)) > 0.15 then Fit() end
+        elseif DB().zoom then
+            FitFight()
         end
         Paint()
     end)
@@ -576,6 +622,7 @@ M.dump = function()
         #names > 0 and table.concat(names, " ") or "no slots yet",
         ("holy wrath: id=%s casts seen=%d released by event=%d by cooldown=%d hidden events=%d"):format(tostring(wrathID),
             wrathSeen.start, wrathSeen.event, wrathSeen.cooldown, wrathSeen.secret),
+        ("zoom in a fight: pictures at %.2f of their size%s"):format(fight.ratio, fight.refused and ", REFUSED by the game" or ""),
         "spirit double: " .. (double and table.concat(double.took or {}, ", ") or "not tried yet"),
     }
 end
