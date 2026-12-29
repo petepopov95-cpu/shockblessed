@@ -392,7 +392,7 @@ M.EXTRA = {
       icon = "Interface\\Icons\\Ability_Racial_Avatar", beside = 1, stacks = true, calm = true },
     -- Soulforge Armor, 4 pieces: the buff is called Crusader's Wrath (10 s)
     { key = "soulforge", label = "SOULFORGE", buff = 27499,
-      icon = "Interface\\Icons\\Spell_Nature_GroundingTotem", beside = 2 },
+      icon = "Interface\\Icons\\Spell_Nature_GroundingTotem", art = MEDIA .. "sb_proc_soulforge", beside = 2 },
     -- Hexcalibur (item 278661), chance on hit: +50 spell damage and healing (10 s)
     { key = "hexcalibur", label = "HEXCALIBUR", buff = 1308843,
       icon = 7816780, art = MEDIA .. "sb_proc_hexcalibur", beside = 3 },
