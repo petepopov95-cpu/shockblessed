@@ -46,6 +46,11 @@ local CRESCENT = {
 }
 local QUIET = 0.65                  -- how solid the small utility row is, in a fight too
 local FADE_IN = 0.35                -- a spell coming back fades into its place
+-- The slow appearing (the author, 29 Dec): over the last seconds of its
+-- cooldown a spell shows as a grey ghost that grows stronger, then lights up
+-- when it can be pressed. How long is left is secret in a fight, so the end
+-- is reckoned from the moment the cooldown was seen to start and its length.
+local GHOST, GHOST_TIME = 0.4, 4
 local SEALS = {
     "Seal of Righteousness", "Seal of Command", "Seal of the Crusader",
     "Seal of Wisdom", "Seal of Light", "Seal of Justice", "Seal of Fury",
@@ -388,13 +393,50 @@ local function OnCooldown(t, live)
     end
     if not active then
         t.cooling = false
+        t.coolAt = nil
     elseif live or t.cooling == nil then
+        local was = t.cooling
         t.cooling = ns.Plain(info.isOnGCD) ~= true
+        -- seen to start just now (not found already running): the ghost can be timed
+        if t.cooling and was == false and live then t.coolAt = GetTime() end
+        if not t.cooling then t.coolAt = nil end
         if t.cooling then
             pcall(function() t.cd:SetCooldownFromDurationObject(C_Spell.GetSpellCooldownDuration(t.spellID, true)) end)
         end
     end
     return t.cooling
+end
+
+-- How long this spell's cooldown is: what was measured last time, else the
+-- game's base figure. nil when neither is known.
+local function CooldownLength(t)
+    local learned = ns.cdb.dashCooldowns and ns.cdb.dashCooldowns[t.name]
+    if type(learned) == "number" and learned > 1.6 then return learned end
+    if type(GetSpellBaseCooldown) == "function" then
+        local ok, ms = pcall(GetSpellBaseCooldown, t.spellID)
+        ms = ok and ns.Plain(ms) or nil
+        if type(ms) == "number" and ms > 1600 then return ms / 1000 end
+    end
+    return nil
+end
+
+-- The ghost's strength now: 0 until the last seconds, then rising to GHOST.
+local function GhostAlpha(t, now)
+    local length = t.coolAt and t.coolLength
+    if not length then return 0 end
+    local span = math.min(GHOST_TIME, length * 0.5)
+    local left = t.coolAt + length - now
+    if left >= span then return 0 end
+    return GHOST * math.min(1, math.max(0, 1 - left / span)) * (t.size == SMALL and QUIET or 1)
+end
+
+local function SetGhost(t, on)
+    on = on and true or false
+    if t.ghost == on then return end
+    t.ghost = on
+    t.icon:SetDesaturated(on)
+    t.ghostNow = nil
+    if on then t.coolLength = CooldownLength(t) end
 end
 
 local function Ready(t, live, holy, boss)
@@ -500,11 +542,17 @@ local function PaintAll(live)
             near = not ok or reach ~= false
         end
         local alpha = ready and (t.size == SMALL and QUIET or 1) * (near and 1 or DIM) or 0
+        -- waiting only for its cooldown: the ghost (the square's OnUpdate draws it)
+        local ghost = not ready and t.cooling == true and t.coolAt ~= nil
+            and not (HOLY_ONLY[t.name] and holy == false) and not (boss and STUNS[t.name])
+        local from = not ghost and t.ghost and t.ghostNow or 0      -- where the ghost had got to
+        if t.ghost and not ghost and alpha == 0 then t:SetAlpha(0) end   -- the ghost ends without the spell coming back
+        SetGhost(t, ghost)
         if alpha ~= t.alpha then
             if alpha > 0 and t.ready == false and not arranging then
                 -- back from its cooldown: it fades into view (the square's OnUpdate does it)
-                t.fadeAt, t.fadeTo = GetTime(), alpha
-                t:SetAlpha(0)
+                t.fadeAt, t.fadeTo, t.fadeFrom = GetTime(), alpha, from
+                t:SetAlpha(from)
             elseif t.fadeAt and alpha > 0 then
                 t.fadeTo = alpha                -- still fading in, towards a new strength
             else
@@ -559,7 +607,17 @@ local function MakeTile(name, info, size)
         t.cd:SetDrawBling(false)
         t.cd:SetHideCountdownNumbers(true)
         t.cd.noCooldownCount = true
-        t.cd:SetScript("OnCooldownDone", function() t.cooling = false; PaintAll() end)
+        t.cd:SetScript("OnCooldownDone", function()
+            -- how long it really was, for the ghost of next time
+            local took = t.coolAt and GetTime() - t.coolAt
+            if took and took > 1.6 and took < 3700 then
+                ns.cdb.dashCooldowns = ns.cdb.dashCooldowns or {}
+                ns.cdb.dashCooldowns[name] = math.floor(took * 10 + 0.5) / 10
+            end
+            t.cooling = false
+            t.coolAt = nil
+            PaintAll()
+        end)
         made[name] = t
     end
     t.spellID, t.info = info.spellID, info
@@ -1078,8 +1136,13 @@ local function Build()
                     tile.fadeAt = nil
                     tile:SetAlpha(tile.fadeTo)
                 else
-                    tile:SetAlpha(tile.fadeTo * math.max(0, k))
+                    local from = tile.fadeFrom or 0
+                    tile:SetAlpha(from + (tile.fadeTo - from) * math.max(0, k))
                 end
+            elseif tile.ghost then
+                now = now or GetTime()
+                tile.ghostNow = GhostAlpha(tile, now)
+                tile:SetAlpha(tile.ghostNow)
             end
         end
         t = t + dt
