@@ -157,6 +157,26 @@ local function RangeWords(r)
     return r.days and ("the last " .. r.label) or "all the time on record"
 end
 
+-- How much time the damage graph's axis covers. The window ends at the newest
+-- fight that fits the filters, not at this moment, so a short scale still shows
+-- the last session a day later. bucket: the stretch one median stands for.
+local HOUR = 3600
+local SCALES = {
+    { key = "1h", label = "1h", words = "1 hour", span = HOUR, bucket = 600, each = "10 minutes" },
+    { key = "6h", label = "6h", words = "6 hours", span = 6 * HOUR, bucket = HOUR, each = "hour" },
+    { key = "24h", label = "24h", words = "24 hours", span = DAY, bucket = 2 * HOUR, each = "2 hours" },
+    { key = "3d", label = "3d", words = "3 days", span = 3 * DAY, bucket = 6 * HOUR, each = "6 hours" },
+    { key = "7d", label = "7d", words = "7 days", span = 7 * DAY, bucket = DAY, each = "day" },
+    { key = "30d", label = "30d", words = "30 days", span = 30 * DAY, bucket = DAY, each = "day" },
+    { key = "90d", label = "90d", words = "90 days", span = 90 * DAY, bucket = DAY, each = "day" },
+    { key = "all", label = "All", bucket = DAY, each = "day" },
+}
+local function Scale()
+    local want = Get("scale", "all")
+    for _, s in ipairs(SCALES) do if s.key == want then return s end end
+    return SCALES[#SCALES]
+end
+
 local TABS = {
     { key = "fights", label = "Fights" },
     { key = "gold", label = "Gold" },
@@ -310,13 +330,14 @@ local function MakeTable(parent, cols, n, onClick)
     return t
 end
 
--- a row of small choice buttons. options = { { value, text }, ... }
-local function MakeChips(parent, label, options, get, set)
+-- a row of small choice buttons. options = { { value, text }, ... }; w = one
+-- width for every button (default: as wide as its text)
+local function MakeChips(parent, label, options, get, set, w)
     local g = { buttons = {} }
     g.label = T.Text(parent, "small")
     g.label:SetText(label)
     for i, o in ipairs(options) do
-        local b = T.Button(parent, o[2], "secondary", nil, function() set(o[1]) end, 22)
+        local b = T.Button(parent, o[2], "secondary", w, function() set(o[1]) end, 22)
         b.value = o[1]
         g.buttons[i] = b
     end
@@ -380,8 +401,13 @@ local function PaintAll(width)
         b:SetSelected(b.key == tab)
         x = x + b:GetWidth() + 4
     end
+    -- the Fights tab has its own time scale, beside its graph
+    local ranged = tab ~= "fights"
     local need = 0
-    for _, b in ipairs(pg.ranges) do need = need + b:GetWidth() + 4 end
+    for _, b in ipairs(pg.ranges) do
+        b:SetShown(ranged)
+        if ranged then need = need + b:GetWidth() + 4 end
+    end
     -- the range choice sits right of the tabs, or under them on a narrow window
     local oneRow = x + 16 + need <= width
     local rx, ry = oneRow and (width - need + 4) or 0, oneRow and -1 or -32
@@ -467,8 +493,8 @@ local function BuildPage()
             Repaint()
         end, 24)
         b.key = r.key
-        T.Tip(b, r.label, r.days and ("Every graph on this page shows " .. RangeWords(r) .. ".")
-            or "Every graph on this page shows everything on record.")
+        T.Tip(b, r.label, r.days and ("The graphs on Gold, Gear and Crafts show " .. RangeWords(r) .. ".")
+            or "The graphs on Gold, Gear and Crafts show everything on record.")
         pg.ranges[i] = b
     end
     pg.status = T.Text(pg, "small")
@@ -581,50 +607,64 @@ local function UsualShort(row)
     return T.Hex("text2", ("%d of %d needed"):format(u.n, u.need or 5))
 end
 
-local function FightSpec(shown, range)
-    local since = range.days and (time() - range.days * DAY) or nil
+local function FightSpec(shown, scale)
     local band, place, boss = Filters()
     local rows = H.Rows("f")
-    local pts, total, inRange, nComp = {}, 0, 0, 0
-    local days, order = {}, {}
-    local hi
+    local fits, newest, total, usable = {}, nil, 0, 0
     for i = 1, #rows do
         local r = rows[i]
         if F.Listable(r) then
             total = total + 1
             local dps = F.DPS(r)
             -- a fight the game's meter only partly covered has no honest figure
-            if dps and r.at and (not since or r.at >= since) and not (r.flags or ""):find("t", 1, true) then
-                inRange = inRange + 1
+            if dps and r.at and not (r.flags or ""):find("t", 1, true) then
+                usable = usable + 1
                 if (band == 0 or EnemyBand(r) == band) and (place == "any" or r.place == place)
                     and (not boss or r.boss ~= nil) then
-                    pts[#pts + 1] = setmetatable({ x = r.at, y = dps, id = r }, FightTip)
-                    if r == shown then hi = setmetatable({ x = r.at, y = dps, id = r }, FightTip) end
-                    if Comparable(r) then
-                        nComp = nComp + 1
-                        local d = H.Day(r.at)
-                        local g = days[d]
-                        if not g then
-                            g = { day = d }
-                            days[d] = g
-                            order[#order + 1] = g
-                        end
-                        g[#g + 1] = dps
-                    end
+                    fits[#fits + 1] = { row = r, dps = dps }
+                    if not newest or r.at > newest then newest = r.at end
                 end
+            end
+        end
+    end
+
+    -- the fights inside the time scale, and the stretches of time they fall in
+    local since = scale.span and newest and (newest - scale.span) or nil
+    local pts, nComp, hi = {}, 0, nil
+    local groups, order = {}, {}
+    for _, e in ipairs(fits) do
+        local r, dps = e.row, e.dps
+        if not since or r.at >= since then
+            pts[#pts + 1] = setmetatable({ x = r.at, y = dps, id = r }, FightTip)
+            if r == shown then hi = setmetatable({ x = r.at, y = dps, id = r }, FightTip) end
+            if Comparable(r) then
+                nComp = nComp + 1
+                local k = floor(r.at / scale.bucket)
+                local g = groups[k]
+                if not g then
+                    g = { key = k, sum = 0 }
+                    groups[k] = g
+                    order[#order + 1] = g
+                end
+                g[#g + 1] = dps
+                g.sum = g.sum + r.at
             end
         end
     end
 
     -- over a day or two the date alone would repeat along the axis
     local first, lastAt = pts[1] and pts[1].x, pts[#pts] and pts[#pts].x
-    local short = first and lastAt and (lastAt - first) < 3 * DAY
+    local span = scale.span or (first and lastAt and lastAt - first) or 0
+    local xFormat = DateOf
+    if span <= HOUR then xFormat = function(x) return date("%H:%M", x) end
+    elseif span <= 3 * DAY then xFormat = function(x) return date("%a %H:%M", x) end end
     local spec = {
         series = { { name = "Fights", style = "dots", color = C.teal, points = pts } },
-        xFormat = short and function(x) return date("%a %H:%M", x) end or DateOf,
+        xFormat = xFormat,
+        xMin = since, xMax = since and newest,
         yFormat = function(y) return Commas(y) end,
         zeroBased = true,
-        gapBreak = 3 * DAY,
+        gapBreak = 3 * scale.bucket,
         onClick = function(p)
             local row = p and rawget(p, "id")
             if type(row) ~= "table" then return end
@@ -634,24 +674,24 @@ local function FightSpec(shown, range)
     }
     if total == 0 then
         spec.empty = "No fights recorded yet. Fight something and this fills in."
-    elseif inRange == 0 then
-        spec.empty = range.days and ("No fights in " .. RangeWords(range) .. ". Pick a longer range.")
-            or "No fight here has both a time and a damage figure yet."
+    elseif usable == 0 then
+        spec.empty = "No fight here has both a time and a damage figure yet."
     else
         spec.empty = "No fights match these choices. Set a filter back to Any."
     end
     -- a trend only from five fights up; fewer are shown as dots alone
     if nComp >= 5 then
-        table.sort(order, function(a, b) return a.day < b.day end)
+        table.sort(order, function(a, b) return a.key < b.key end)
         local med, shade = {}, {}
         for _, g in ipairs(order) do
             table.sort(g)
-            local x = g.day * DAY + DAY / 2
+            -- at the average time of its fights, so it never lies outside the axis
+            local x = g.sum / #g
             med[#med + 1] = { x = x, y = Percentile(g, 0.5),
-                tip = #g == 1 and "1 fight that day" or (#g .. " fights that day") }
+                tip = (#g == 1 and "1 fight" or (#g .. " fights")) .. (scale.bucket == DAY and " that day" or " around then") }
             if #g >= 2 then shade[#shade + 1] = { x, Percentile(g, 0.25), Percentile(g, 0.75) } end
         end
-        spec.series[#spec.series + 1] = { name = "Daily median", style = "line", color = C.gold, points = med, band = shade }
+        spec.series[#spec.series + 1] = { name = scale.bucket == DAY and "Daily median" or "Median", style = "line", color = C.gold, points = med, band = shade }
     end
     if hi then
         spec.series[#spec.series + 1] = { name = "Shown fight", style = "dots", color = C.cream, points = { hi } }
@@ -660,7 +700,7 @@ local function FightSpec(shown, range)
             spec.marks = { { y = u.usual, label = "Usual", color = C.goldL } }
         end
     end
-    return spec, { total = total, inRange = inRange, shown = #pts, comparable = nComp, marked = hi ~= nil }
+    return spec, { shown = #pts, comparable = nComp, marked = hi ~= nil, newest = newest }
 end
 
 local function PaintFightCard(sec, shown, isLast, w)
@@ -802,6 +842,15 @@ function builders.fights(sec)
     sec.chipsBand = MakeChips(cc, "Enemies", { { 0, "Any" }, { 1, "1" }, { 2, "2-3" }, { 3, "4+" } }, getB, setB)
     local getP, setP = Chip("place", "any")
     sec.chipsPlace = MakeChips(cc, "Place", { { "any", "Any" }, { "w", "World" }, { "d", "Dungeon" }, { "r", "Raid" } }, getP, setP)
+    local scales = {}
+    for i, s in ipairs(SCALES) do scales[i] = { s.key, s.label } end
+    local getS, setS = Chip("scale", "all")
+    sec.chipsScale = MakeChips(cc, "Time", scales, getS, setS, 46)
+    for i, s in ipairs(SCALES) do
+        T.Tip(sec.chipsScale.buttons[i], s.words or "All", s.words
+            and ("The graph covers " .. s.words .. ", up to the newest fight that fits the other choices.")
+            or "The graph covers every fight on record.")
+    end
     sec.bossChip = T.Button(cc, "Bosses only", "secondary", nil, function()
         Put("boss", not (Get("boss", false) == true))
         Repaint()
@@ -814,8 +863,8 @@ function builders.fights(sec)
     local tc = T.Card(f, "Last 10 fights", "Click a row to look at that fight.")
     sec.tableCard = tc
     sec.table = MakeTable(tc, {
-        { title = "WHEN", w = 0.18 }, { title = "WHERE", w = 0.12 }, { title = "ENEMIES", w = 0.32 },
-        { title = "LENGTH", w = 0.09, right = true }, { title = "DPS", w = 0.09, right = true },
+        { title = "WHEN", w = 0.18 }, { title = "WHERE", w = 0.12 }, { title = "ENEMIES", w = 0.30 },
+        { title = "LENGTH", w = 0.11, right = true }, { title = "DPS", w = 0.09, right = true },
         { title = "AGAINST USUAL", w = 0.20, right = true },
     }, 10, function(row)
         selSeq = row.seq
@@ -824,7 +873,7 @@ function builders.fights(sec)
     sec.tableEmpty = T.Text(tc, "meta", "OVERLAY", true)
 
     function sec.Paint(self, w)
-        local range = Range()
+        local scale = Scale()
         local last = LastFight()
         local shown = selSeq and FindBySeq(selSeq) or nil
         if not shown then
@@ -845,6 +894,9 @@ function builders.fights(sec)
         cy = cy - 26
         self.chipsPlace:Place(PAD, cy)
         self.chipsPlace:Refresh()
+        cy = cy - 26
+        self.chipsScale:Place(PAD, cy)
+        self.chipsScale:Refresh()
         cy = cy - 30
         local chart = self.chart
         if chart.w ~= w - 20 then chart:Resize(w - 20, 200) end
@@ -854,21 +906,24 @@ function builders.fights(sec)
         local newest = rows[#rows]
         local band, place, boss = Filters()
         local info
-        local sig = Sig(#rows, newest and newest.seq, newest and newest.rev, range.key, H.Day(), band, place, boss, shown, w)
+        local sig = Sig(#rows, newest and newest.seq, newest and newest.rev, scale.key, band, place, boss, shown, w)
         SetChart(chart, sig, function()
             local spec
-            spec, info = FightSpec(shown, range)
+            spec, info = FightSpec(shown, scale)
             self.info = info
             return spec
         end)
-        info = info or self.info or { total = 0, inRange = 0, shown = 0, comparable = 0 }
+        info = info or self.info or { shown = 0, comparable = 0 }
         cy = cy - 200 - 4
         local words = {}
         if info.shown > 0 then
             if info.comparable < 5 then
-                words[#words + 1] = T.Hex("text", ("%d of 5 fights needed before a daily line is drawn."):format(info.comparable))
+                words[#words + 1] = T.Hex("text", ("%d of 5 fights needed before a median line is drawn."):format(info.comparable))
             else
-                words[#words + 1] = "Dots are fights (with many, one dot stands for several). The line is each day's median, the shaded part its middle half."
+                words[#words + 1] = ("Dots are fights (with many, one dot stands for several). The line is the median for each %s, the shaded part the middle half."):format(scale.each)
+            end
+            if scale.words then
+                words[#words + 1] = ("The graph covers %s up to %s."):format(scale.words, WhenText(info.newest))
             end
             if info.marked then
                 local ok, u = pcall(F.Usual, shown)

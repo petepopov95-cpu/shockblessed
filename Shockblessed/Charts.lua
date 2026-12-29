@@ -17,7 +17,8 @@
 --       zeroBased = true,               -- the y axis starts at zero (bars always do)
 --       empty = "text when there is nothing", note = "small text under the plot",
 --       onClick = function(point, seriesIndex, info) end,
---       gapBreak = 3,                   -- a line breaks over an x distance greater than this
+--       gapBreak = 3,                   -- a line or shaded range breaks over an x distance greater than this
+--       xMin = 0, xMax = 10,            -- the x axis covers at least this (default: just the points)
 --   })
 --   chart:Resize(w, h)
 --
@@ -618,7 +619,7 @@ function Chart:Draw()
     o.ns = ns_
 
     -- 1. the x range over everything, then each series reduced to records
-    local xmin, xmax = HUGE, -HUGE
+    local xmin, xmax = spec and Num(spec.xMin) or HUGE, spec and Num(spec.xMax) or -HUGE
     for s = 1, ns_ do
         local se = series[s]
         local pts = type(se) == "table" and type(se.points) == "table" and se.points or nil
@@ -808,7 +809,9 @@ function Chart:Draw()
         end
     end
 
-    -- 7. shaded ranges, under everything else: one column per entry
+    -- 7. shaded ranges, under everything else: one column per entry. Neighbours
+    -- meet halfway, except across a gap
+    local gap = Num(spec.gapBreak)
     for s = 1, ns_ do
         local bl = o.bands[s]
         local bn = bl.n
@@ -817,8 +820,11 @@ function Chart:Draw()
         for i = 1, bn do
             local b = bl[i]
             local px = xbase + (b.x - xmin) * xscale
-            local l = i > 1 and (px + xbase + (bl[i - 1].x - xmin) * xscale) / 2 or px - (bn == 1 and 6 or 0)
-            local r = i < bn and (px + xbase + (bl[i + 1].x - xmin) * xscale) / 2 or px + (bn == 1 and 6 or 0)
+            local before = i > 1 and (not gap or b.x - bl[i - 1].x <= gap) and bl[i - 1] or nil
+            local after = i < bn and (not gap or bl[i + 1].x - b.x <= gap) and bl[i + 1] or nil
+            local edge = (before or after) and 0 or 6       -- one on its own still gets a width
+            local l = before and (px + xbase + (before.x - xmin) * xscale) / 2 or px - edge
+            local r = after and (px + xbase + (after.x - xmin) * xscale) / 2 or px + edge
             l, r = max(0, l), min(plotW, r)
             local y1, y2 = (b.lo - ylo) * yscale, (b.hi - ylo) * yscale
             if r > l then Rect(o, "BORDER", 1, l, y1, r - l, max(1, y2 - y1), col, 0.16) end
@@ -826,7 +832,6 @@ function Chart:Draw()
     end
 
     -- 8. the series
-    local gap = Num(spec.gapBreak)
     local zeroY = floor((max(ylo, min(yhi, 0)) - ylo) * yscale + 0.5)
     local barIndex = 0
     for s = 1, ns_ do
