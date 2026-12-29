@@ -58,8 +58,7 @@ local function DB() return ns.db.effects end
 -------------------------------------------------------------------------------
 -- Drawing. `owner` is an engine aura button while it is being set up, or the
 -- preview's frame. Returns the animation groups with the engine method that
--- starts each: the loop while the buff shows, the burst each time it lands
--- (also when a proc fires again while it is still up).
+-- starts each: the loop while the buff shows, the burst when it appears.
 -------------------------------------------------------------------------------
 local function Sheet(owner, key, layer)
     local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
@@ -79,17 +78,6 @@ local function Draw(owner, def)
     loop:SetAlpha(0)
     local run = loop:CreateAnimationGroup()
     run:SetLooping("REPEAT")
-    -- Should the client ever stop the loop (the interface hidden and shown
-    -- again), a still first frame takes its place. The loop keeps it
-    -- invisible for as long as it runs.
-    local still = Sheet(owner, key, 0)
-    still:SetTexCoord(0, 1 / COLS, 0, 1 / rows)
-    local off = run:CreateAnimation("Alpha")
-    off:SetTarget(still)
-    off:SetFromAlpha(0)
-    off:SetToAlpha(0)
-    off:SetDuration(0.001)
-    off:SetOrder(1)
     local on = run:CreateAnimation("Alpha")
     on:SetFromAlpha(1)
     on:SetToAlpha(1)
@@ -118,7 +106,10 @@ local function Draw(owner, def)
     fade:SetFromAlpha(1)
     fade:SetToAlpha(0)
     fade:SetDuration(0.55)
-    return { { run, "AddAuraShownAnimation" }, { pop, "AddAuraAssignedAnimation" } }
+    -- Once, when the buff appears. Not on every assignment: in a fight the
+    -- engine assigns the aura again and again, and the growing copy then
+    -- never stops (seen 29 Dec as a second, larger picture over each effect).
+    return { { run, "AddAuraShownAnimation" }, { pop, "AddAuraShownAnimation" } }
 end
 
 -------------------------------------------------------------------------------
