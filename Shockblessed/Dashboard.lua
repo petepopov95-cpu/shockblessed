@@ -33,13 +33,16 @@ local MIN_SCALE, MAX_SCALE = 0.5, 2
 -- The crescent: the painted band (Media\sb_ui_crescent, 1024 x 512) and where
 -- its plates are, in pixels of that picture. Sizes are shares of its width.
 local CRESCENT = {
-    width = 540,                    -- on a screen 1080 high (460 fitted between the frames; the icons were too small)
-    y = -341,                       -- its middle, from the middle of the screen: the tips stay just under the unit frames
-    seal = { 512, 336, 0.075 },     -- x, y, size: the seal in the big middle plate
-    last = { 512, 428, 0.046, 0.058 }, -- the small row under it: x, y, size, step
-    tile = 0.053,                   -- a spell on a side plate: as large as the narrowest plates allow
-    -- the side plates, nearest the middle first: distance from the middle, and y
-    side = { { 200, 340 }, { 270, 300 }, { 337, 255 }, { 392, 208 }, { 428, 152 } },
+    width = 440,                    -- on a screen 1080 high: fits between the unit frames and above the bars
+    y = -330,                       -- its middle, from the middle of the screen: the tips stay just under the unit frames
+    seal = { 512, 326, 0.105 },     -- x, y, size: the seal in the big middle plate (square, like the plate)
+    last = { 512, 432, 0.060, 0.068 }, -- the small row under it: x, y, size, step
+    tile = 0.080,                   -- a spell: a round socket, as large as two rows of them allow
+    -- The sockets of one side, nearest the middle first: distance from the
+    -- middle, and y. They alternate between the inner and the outer edge of
+    -- the band, which is what lets them be this large on its narrow plates
+    -- (the author, 29 Dec: larger spells on a smaller band).
+    side = { { 187, 317 }, { 284, 322 }, { 321, 234 }, { 408, 223 }, { 424, 141 } },
 }
 local QUIET = 0.65                  -- how solid the small utility row is, in a fight too
 local FADE_IN = 0.35                -- a spell coming back fades into its place
@@ -161,6 +164,7 @@ local function NewTile(parent, size)
     frame:SetTexture(MEDIA .. "sb_ui_button_frame")
     frame:SetPoint("TOPLEFT", -size * 0.09, size * 0.09)
     frame:SetPoint("BOTTOMRIGHT", size * 0.09, -size * 0.09)
+    t.frame = frame
     t.key = top:CreateFontString(nil, "OVERLAY")
     t.key:SetFont(STANDARD_TEXT_FONT, math.max(13, math.floor(size * 0.36)), "THICKOUTLINE")
     t.key:SetPoint("TOPRIGHT", 1, 1)
@@ -569,6 +573,39 @@ end
 -- Out of combat only: the engine's aura slots hang on these frames.
 local LayoutCrescent
 
+-- A tile as a round socket (the crescent) or as the square it was made as.
+-- Only our own textures change: the picture gets a round mask and the gold
+-- ring of the sockets replaces the square frame.
+local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local function SetRound(t, on)
+    on = on and true or false
+    if t.round == on then return end
+    local size = t.size
+    if on and not t.mask then
+        local ok, mask = pcall(function()
+            local m = t:CreateMaskTexture()
+            m:SetTexture(CIRCLE, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+            m:SetAllPoints(t.icon)
+            return m
+        end)
+        if not ok or not mask then return end       -- no masks on this client: it stays square
+        t.mask = mask
+    end
+    if on then
+        if not pcall(t.icon.AddMaskTexture, t.icon, t.mask) then return end
+    elseif t.mask then
+        pcall(t.icon.RemoveMaskTexture, t.icon, t.mask)
+    end
+    t.round = on
+    t.border:SetShown(not on)
+    t.icon:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+    local out = on and 0.12 or 0.09
+    t.frame:SetTexture(MEDIA .. (on and "sb_socket" or "sb_ui_button_frame"))
+    t.frame:ClearAllPoints()
+    t.frame:SetPoint("TOPLEFT", -size * out, size * out)
+    t.frame:SetPoint("BOTTOMRIGHT", size * out, -size * out)
+end
+
 local function Layout()
     if bar.band then bar.band:SetShown(Shape() == "crescent") end
     if Shape() == "crescent" then return LayoutCrescent() end
@@ -587,6 +624,7 @@ local function Layout()
         for i = from, to do
             local t = list[i]
             pcall(t.SetScale, t, 1)                     -- the crescent makes them smaller
+            SetRound(t, false)
             t.key:SetFont(STANDARD_TEXT_FONT, math.max(13, math.floor(t.size * 0.36)), "THICKOUTLINE")
             t:ClearAllPoints()
             t:SetPoint("TOPLEFT", bar, "TOP", x, -y)
@@ -614,16 +652,17 @@ local function Layout()
     bar:SetSize(width, math.max(TILE, y - gap))
 end
 
--- The crescent. The band is drawn at `width` and every icon sits in the
--- middle of a plate: the seal in the big one with the emergency row under
--- it, the other spells outwards from it in the order of your bars, the first
--- half on the left. Icons are the same tiles as in the rows, scaled.
+-- The crescent. The band is drawn at `width`: the seal in the big middle
+-- plate with the emergency row under it, the other spells in round sockets
+-- outwards from it in the order of your bars, the first half on the left.
+-- Icons are the same tiles as in the rows, scaled and made round.
 LayoutCrescent = function()
     local C = CRESCENT
     local W = C.width * Screen()
     local k = W / 1024                              -- picture pixels to our units
     bar:SetSize(W, W / 2)
     local function At(t, px, py, side)
+        SetRound(t, t ~= sealTile)                  -- the seal's pictures are the engine's own: it stays square
         local want = side / t.size
         pcall(t.SetScale, t, want)                  -- refused in a fight: then it keeps its size
         local s = t:GetScale() or 1

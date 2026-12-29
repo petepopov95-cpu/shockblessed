@@ -53,8 +53,11 @@ local ELEMENTS = {
         frames = { "EABBar_*", "MainMenuBar", "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight",
             "MultiBarRight", "MultiBarLeft", "MultiBar5", "MultiBar6", "MultiBar7", "StanceBar", "PetActionBar" },
         view = { combat = "hide", mounted = "hide" } },
-    { key = "cast", text = "Cast, swing and cooldown bars",
-        frames = { "ERB_CastBarFrame", "ERB_SwingTimerFrame", "ERB_GCDBarFrame", "PlayerCastingBarFrame", "CastingBarFrame" },
+    { key = "cast", text = "Cast bar",
+        frames = { "ERB_CastBarFrame", "PlayerCastingBarFrame", "CastingBarFrame" },
+        view = { mounted = "hide" } },                 -- kept in a fight (the author, 29 Dec)
+    { key = "swing", text = "Swing and global cooldown bars",
+        frames = { "ERB_SwingTimerFrame", "ERB_GCDBarFrame" },
         view = { combat = "hide", mounted = "hide" } },
     { key = "player", text = "Your health",
         frames = { "EllesmereUIUnitFrames_Player", "PlayerFrame", "EllesmereUIResourceBarsFrame" },
