@@ -426,7 +426,9 @@ local ITEMS = {
         reset = function(f) f:ClearAllPoints() f:SetPoint("CENTER", UIParent, "CENTER", 0, 110) return true end },
     { key = "ring", label = "Consumables ring", frame = function() return _G.ShockblessedRingButton end, reset = Cmd("ring", "reset") },
     { key = "dash", label = "Ready square", frame = function() return _G.ShockblessedDashboard end,
-        drag = function(f) return f.grab end, reset = Cmd("dash", "reset") },
+        drag = function(f) return f.grab end, reset = Cmd("dash", "reset"),
+        -- it can also be reshaped, so Cancel puts back more than its place
+        snapshot = function() return ns.Dashboard.Snapshot() end, restore = function(s) return ns.Dashboard.Restore(s) end },
     { key = "trinkets", label = "Trinket bar", frame = function() return _G.ShockblessedTrinketBar end,
         drag = function(f) return f.drag end, reset = Cmd("trinkets", "reset") },
     { key = "icon", label = "Revelation icon", frame = function() return _G.ShockblessedProcIcon end,
@@ -586,7 +588,7 @@ end
 local entry
 
 local function Enter()
-    entry = { places = {} }
+    entry = { places = {}, shapes = {} }
     -- the big window would cover what you want to drag: it steps aside
     local G = ns.Guide
     if G and G.IsShown then
@@ -607,7 +609,8 @@ local function Enter()
         local ok, f = pcall(item.frame)
         if ok and f then
             local okp, p = pcall(function() return { f:GetPoint(1) } end)
-            if okp and p[1] then entry.places[item.key] = p end
+            if item.snapshot then entry.shapes[item.key] = item.snapshot()
+            elseif okp and p[1] then entry.places[item.key] = p end
             local okh, h = pcall(Handle, item, f)
             if okh and h then h:Show() end
         end
@@ -681,7 +684,12 @@ function V.Cancel()
     for _, item in ipairs(ITEMS) do
         local p = entry and entry.places[item.key]
         local ok, f = pcall(item.frame)
-        if p and ok and f then
+        local shape = entry and entry.shapes[item.key]
+        if shape then
+            local okr, changed = pcall(item.restore, shape)
+            if not okr then ns:Diag("mover.restore", item.key .. ": " .. tostring(changed)) end
+            if okr and changed then n = n + 1 end
+        elseif p and ok and f then
             local now = { f:GetPoint(1) }
             if now[1] ~= p[1] or now[2] ~= p[2] or now[3] ~= p[3]
                 or math.abs((now[4] or 0) - (p[4] or 0)) > 0.01 or math.abs((now[5] or 0) - (p[5] or 0)) > 0.01 then
@@ -789,7 +797,7 @@ end
 -- Your own windows: the ring hides over them, and in "own" mode the painted
 -- pointer shows over them.
 local OWN = { "ShockblessedGuide", "ShockblessedReadiness", "ShockblessedStats", "ShockblessedTracker", "ShockblessedRing", "ShockblessedPicker",
-    "ShockblessedTrinketFlyout13", "ShockblessedTrinketFlyout14", "ShockblessedMoveBanner" }
+    "ShockblessedTrinketFlyout13", "ShockblessedTrinketFlyout14", "ShockblessedMoveBanner", "ShockblessedReshape" }
 local function OverOwn()
     for _, name in ipairs(OWN) do
         local f = _G[name]

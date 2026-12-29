@@ -10,6 +10,8 @@
 --     Protection) lights only when your own health is low
 --   * the two stuns are left out during a boss fight
 --   * while Revelation is up Holy Shock glows and Divine Favor says "hold"
+--   * in "Move buttons" it can be reshaped: a corner to pull and a small panel
+--     with the shape, size, icons in a row, spacing and a gap in the middle
 --
 -- What this client lets an addon know in a fight:
 --   * whether a cooldown runs (isActive, isOnGCD, isEnabled) and whether a
@@ -24,6 +26,7 @@ local M = {}
 ns.Dashboard = M
 
 local TILE, SMALL, GAP, PER_ROW = 48, 30, 8, 4
+local MIN_SCALE, MAX_SCALE = 0.5, 2
 local QUIET = 0.65                  -- how solid the small utility row is, in a fight too
 local SEALS = {
     "Seal of Righteousness", "Seal of Command", "Seal of the Crusader",
@@ -61,6 +64,8 @@ local BARS = {
 local MEDIA = (ns.Theme and ns.Theme.MEDIA or "Interface\\AddOns\\Shockblessed\\Media\\")
 
 local bar, sealTile, tiles = nil, nil, {}
+local mainTiles, lastTiles = {}, {}   -- the big rows and the small bottom row, in order
+local Reshape                       -- below: the panel and corner of move mode
 local made = {}                     -- spell name -> tile, reused when the spellbook changes
 
 local fighting = false
@@ -493,6 +498,51 @@ local function MakeTile(name, info, size)
     return t
 end
 
+-- Puts the icons in their places: rows of `perRow`, lined up left, centre or
+-- right. With a middle gap every row is split in two wings around it, so
+-- your character (and the seal effects) stay in view between them.
+-- Out of combat only: the engine's aura slots hang on these frames.
+local function Layout()
+    local db = DB()
+    local gap, align = db.gap or GAP, db.align or "center"
+    local perRow = math.max(1, math.min(db.perRow or PER_ROW, #mainTiles))
+    local middle = perRow > 1 and db.middle or 0
+    local split = middle > 0
+    local wing = split and math.ceil(perRow / 2) or perRow          -- icons side by side without a gap
+    local half = wing * TILE + (wing - 1) * gap                     -- and how wide that is
+    local width = split and 2 * half + middle or half
+    -- as many small icons as fit under the big ones (a few pixels over is fine)
+    local fit = math.max(1, math.floor((half + gap + 4) / (SMALL + gap)))
+    local y = 0
+    local function Put(list, from, to, size, x)
+        for i = from, to do
+            local t = list[i]
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", bar, "TOP", x, -y)
+            t:Show()
+            x = x + size + gap
+        end
+    end
+    local function Rows(list, size, n)
+        for from = 1, #list, n do
+            local to = math.min(from + n - 1, #list)
+            local count = to - from + 1
+            if split then
+                local left = math.ceil(count / 2)
+                Put(list, from, from + left - 1, size, -middle / 2 - left * size - (left - 1) * gap)
+                Put(list, from + left, to, size, middle / 2)
+            else
+                local w = count * size + (count - 1) * gap
+                Put(list, from, to, size, align == "left" and -width / 2 or align == "right" and width / 2 - w or -w / 2)
+            end
+            y = y + size + gap
+        end
+    end
+    Rows(mainTiles, TILE, perRow)
+    Rows(lastTiles, SMALL, split and fit * 2 or fit)
+    bar:SetSize(width, math.max(TILE, y - gap))
+end
+
 local function BuildSpellTiles()
     BuildSeals()
     for _, t in pairs(made) do t:Hide() end
@@ -500,7 +550,7 @@ local function BuildSpellTiles()
     local ok, bars = pcall(ReadBars)
     if not ok then ns:Diag("dash.bars", tostring(bars)); bars = {} end
 
-    local hide, perRow = DB().hide or {}, DB().perRow or PER_ROW
+    local hide = DB().hide or {}
     local main, last = { sealTile }, {}
     sealTile.rank, sealTile.order = nil, 0
     for i = #SEALS, 1, -1 do                    -- Righteousness, the first, wins
@@ -570,23 +620,8 @@ local function BuildSpellTiles()
         if not ok then ns:Diag("dash.revelation", "hold: " .. tostring(err)) end
     end
 
-    -- rows of `perRow`, each centred
-    local y = 0
-    local function Row(list, from, to, size)
-        local n = to - from + 1
-        local x = -(n * size + (n - 1) * GAP) / 2
-        for i = from, to do
-            local t = list[i]
-            t:ClearAllPoints()
-            t:SetPoint("TOPLEFT", bar, "TOP", x, -y)
-            t:Show()
-            x = x + size + GAP
-        end
-        y = y + size + GAP
-    end
-    for from = 1, #main, perRow do Row(main, from, math.min(from + perRow - 1, #main), TILE) end
-    if #last > 0 then Row(last, 1, #last, SMALL) end
-    bar:SetSize(math.max(perRow * TILE + (perRow - 1) * GAP, #last * SMALL + (#last - 1) * GAP), y - GAP)
+    mainTiles, lastTiles = main, last
+    Layout()
     M.order = main
 end
 
@@ -619,11 +654,31 @@ local function PaintSeal()
     end
 end
 
+-- The saved place is an offset in the square's own, scaled units. `s` is the
+-- scale it was saved at: a new size then grows from the same spot on the
+-- screen instead of drifting away from it.
 local function ApplyPosition()
-    local p = ns.cdb.dashSquare or { point = "CENTER", x = 0, y = -130 }
+    if InCombatLockdown() then return ns:AfterCombat("dash-place", ApplyPosition) end
+    local scale = DB().scale or 1
+    local p = ns.cdb.dashSquare
+    if p and not p.s then p.s = scale end          -- saved before `s` existed
+    p = p or { point = "CENTER", x = 0, y = -130, s = 1 }
+    local k = p.s / scale
+    bar:SetScale(scale)
     bar:ClearAllPoints()
-    bar:SetPoint(p.point, UIParent, p.point, p.x, p.y)
-    bar:SetScale(DB().scale or 1)
+    bar:SetPoint(p.point, UIParent, p.point, p.x * k, p.y * k)
+end
+
+-- Where the square is now, saved as an offset from `point` of the screen.
+local function SavePlace(point)
+    local left, bottom = bar:GetLeft(), bar:GetBottom()
+    if not left or not bottom then return end
+    local s = bar:GetScale()
+    local fx = point:find("LEFT") and 0 or point:find("RIGHT") and 1 or 0.5
+    local fy = point:find("BOTTOM") and 0 or point:find("TOP") and 1 or 0.5
+    ns.cdb.dashSquare = { point = point, s = s,
+        x = left + bar:GetWidth() * fx - UIParent:GetWidth() * fx / s,
+        y = bottom + bar:GetHeight() * fy - UIParent:GetHeight() * fy / s }
 end
 
 function M.Refresh()
@@ -634,6 +689,186 @@ function M.Refresh()
     ApplyPosition()
     ShowSquare()
     PaintAll()
+    Reshape.Show(db.enabled and not db.locked)
+end
+
+-- What move mode puts back on Cancel (Macros.lua asks for it).
+local SHAPE = { "scale", "perRow", "gap", "align", "middle" }
+function M.Snapshot()
+    local s = { place = ns.cdb.dashSquare and ns.Settings.Copy(ns.cdb.dashSquare) }
+    for _, k in ipairs(SHAPE) do s[k] = DB()[k] end
+    return s
+end
+
+--- Returns true when something was different.
+function M.Restore(s)
+    local a, b = s.place or {}, ns.cdb.dashSquare or {}
+    local changed = a.point ~= b.point or a.x ~= b.x or a.y ~= b.y
+    for _, k in ipairs(SHAPE) do
+        if DB()[k] ~= s[k] then
+            changed = true
+            DB()[k] = s[k]
+        end
+    end
+    if not changed then return false end
+    ns.cdb.dashSquare = s.place
+    if bar then
+        Layout()
+        M.Refresh()
+    end
+    return true
+end
+
+-------------------------------------------------------------------------------
+-- Reshaping it in move mode: a corner to pull, and a panel beside the square
+-------------------------------------------------------------------------------
+Reshape = {}
+local panel, grip
+local PANEL_W = 372
+
+-- Beside the square, where there is room: below, above, then to a side. It is
+-- fixed to the screen, so it stays under your mouse while the square changes.
+local function PlacePanel()
+    if not panel then return end
+    panel.stale = nil
+    local s = bar:GetScale()
+    local left, right = (bar:GetLeft() or 0) * s, (bar:GetRight() or 0) * s
+    local top, bottom = (bar:GetTop() or 0) * s, (bar:GetBottom() or 0) * s
+    local h, w = panel:GetHeight(), panel:GetWidth()
+    local screenW, screenH = UIParent:GetWidth(), UIParent:GetHeight()
+    local x, y = (left + right - w) / 2, nil               -- its top left corner
+    if bottom - h - 16 >= 0 then y = bottom - 16
+    elseif top + 30 + h <= screenH then y = top + 30 + h
+    else
+        y = math.min(screenH, math.max(h, (top + bottom + h) / 2))
+        x = right + 16 + w <= screenW and right + 16 or left - 16 - w
+    end
+    panel:ClearAllPoints()
+    panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.max(0, math.min(screenW - w, x)), y)
+end
+
+local function BuildPanel()
+    local T = ns.Theme
+    panel = CreateFrame("Frame", "ShockblessedReshape", UIParent)
+    panel:SetWidth(PANEL_W)
+    T.Strata(panel, "flyout")
+    panel:SetClampedToScreen(true)
+    panel:EnableMouse(true)
+    T.FloatFrame(panel, 0.92)
+    local title = T.Text(panel, "card")
+    title:SetPoint("TOPLEFT", 16, -12)
+    title:SetText("Ready square")
+    local controls = {}
+    local room = PANEL_W - 32
+    local function Get(key, def) return function() return DB()[key] or def end end
+    local function Set(key) return function(v) ns:SetOption("dashboard." .. key, v) end end
+    -- the four shapes only set the options below them
+    local SHAPES = {
+        block = { perRow = 4, middle = 0 }, line = { perRow = #SPELLS + 1, middle = 0 },
+        column = { perRow = 1, middle = 0 }, sides = { perRow = 4, middle = 240 },
+    }
+    controls[1] = T.Choice(panel, "Shape", {
+        { value = "block", text = "Block" }, { value = "line", text = "One line" },
+        { value = "column", text = "Column" }, { value = "sides", text = "Both sides" },
+    }, function()
+        local n = DB().perRow or PER_ROW
+        if n <= 1 then return "column" end
+        if (DB().middle or 0) > 0 then return "sides" end
+        return n >= #mainTiles and "line" or "block"
+    end, function(v)
+        for key, value in pairs(SHAPES[v]) do ns:SetOption("dashboard." .. key, value) end
+    end, nil, room)
+    controls[2] = T.Stepper(panel, "Size", Get("scale", 1), Set("scale"), MIN_SCALE, MAX_SCALE, 0.05,
+        function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end)
+    controls[3] = T.Stepper(panel, "Icons in a row", function() return math.max(1, math.min(DB().perRow or PER_ROW, #mainTiles)) end,
+        Set("perRow"), 1, #SPELLS + 1, 1)
+    controls[4] = T.Stepper(panel, "Space between", Get("gap", GAP), Set("gap"), 0, 40, 2)
+    controls[5] = T.Stepper(panel, "Gap in the middle", Get("middle", 0), Set("middle"), 0, 600, 20)
+    controls[6] = T.Choice(panel, "Line up", {
+        { value = "left", text = "Left" }, { value = "center", text = "Centre" }, { value = "right", text = "Right" },
+    }, Get("align", "center"), Set("align"), nil, room)
+    local y = T.Stack(panel, controls, 16, -38, 6)
+    local reset = T.Button(panel, "Default shape", "secondary", nil, function()
+        for _, key in ipairs(SHAPE) do ns:SetOption("dashboard." .. key, ns.Settings.Default("dashboard." .. key)) end
+    end, 22)
+    reset:SetPoint("TOPLEFT", 16, y - 4)
+    T.Tip(reset, "Default shape", "Size, rows and spacing as they came. The square stays where it is.")
+    if ns.Effects and ns.Effects.Preview then
+        local fx = T.Button(panel, "Play the seal effects", "secondary", nil, function() ns.Effects.Preview() end, 22)
+        fx:SetPoint("LEFT", reset, "RIGHT", 6, 0)
+        T.Tip(fx, "Play the seal effects", "Shows each seal and proc effect around your character for a few seconds, to see how the square sits with them. Click again to stop.")
+    end
+    panel:SetHeight(-y + 40)
+    panel.controls = controls
+    local t = 0
+    panel:SetScript("OnUpdate", function(self, dt)
+        t = t + dt
+        if t < 0.3 then return end
+        t = 0
+        if self.stale and not self:IsMouseOver() then PlacePanel() end
+    end)
+end
+
+function Reshape.Repaint()
+    if not panel or not panel:IsShown() then return end
+    for _, c in ipairs(panel.controls) do c:Refresh() end
+    panel.stale = true
+end
+
+function Reshape.Show(on)
+    if not on then
+        if panel then panel:Hide() end
+        return
+    end
+    if panel and panel:IsShown() then return Reshape.Repaint() end
+    if not panel then BuildPanel() end
+    panel:Show()
+    PlacePanel()
+    Reshape.Repaint()
+end
+
+-- The corner: pulling it scales the square, the opposite corner stays put.
+local function BuildGrip(grab)
+    grip = CreateFrame("Button", nil, grab)
+    grip:SetSize(26, 26)
+    grip:SetPoint("BOTTOMRIGHT", 8, -8)
+    grip:SetFrameLevel(grab:GetFrameLevel() + 20)          -- above the drag handle of move mode
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    local from
+    local function Reach()          -- how far the mouse is from the top left corner, right plus down
+        local ui, s = UIParent:GetEffectiveScale(), bar:GetScale()
+        local x, y = GetCursorPosition()
+        return (x / ui - bar:GetLeft() * s) + (bar:GetTop() * s - y / ui)
+    end
+    local function Stop()
+        if not from then return end
+        local point = from.point
+        from = nil
+        grip:SetScript("OnUpdate", nil)
+        SavePlace(point)
+        ns:SetOption("dashboard.scale", DB().scale)
+        PlacePanel()
+    end
+    grip:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" or from or InCombatLockdown() then return end
+        local point = (ns.cdb.dashSquare or {}).point or "CENTER"
+        SavePlace("TOPLEFT")
+        ApplyPosition()
+        from = { point = point, scale = bar:GetScale(), reach = math.max(1, Reach()) }
+        grip:SetScript("OnUpdate", function()
+            if InCombatLockdown() then return end
+            local s = from.scale * Reach() / from.reach
+            s = math.floor(math.max(MIN_SCALE, math.min(MAX_SCALE, s)) * 100 + 0.5) / 100
+            if s == DB().scale then return end
+            DB().scale = s
+            ApplyPosition()
+            Reshape.Repaint()
+        end)
+    end)
+    grip:SetScript("OnMouseUp", Stop)
+    grip:SetScript("OnHide", Stop)              -- a fight starting mid-pull locks everything
+    if ns.Theme and ns.Theme.Tip then ns.Theme.Tip(grip, "Size", "Pull to make the square larger or smaller.") end
 end
 
 local function Build()
@@ -654,11 +889,13 @@ local function Build()
         dragging = false
         bar:StopMovingOrSizing()
         local point, _, _, x, y = bar:GetPoint()
-        ns.cdb.dashSquare = { point = point, x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+        ns.cdb.dashSquare = { point = point, x = math.floor(x + 0.5), y = math.floor(y + 0.5), s = bar:GetScale() }
+        PlacePanel()
     end
     grab:SetScript("OnDragStart", function() dragging = true; bar:StartMoving() end)
     grab:SetScript("OnDragStop", Stop)
     grab:SetScript("OnHide", Stop)              -- a fight starting mid-drag locks everything
+    BuildGrip(grab)
     if ns.Mover then
         ns.Mover.Mark(grab, "Ready spells")
         for _, r in ipairs(grab.sbMoveMark or {}) do r:Show() end    -- also after /sb dash unlock
@@ -713,7 +950,10 @@ M.events = {
 }
 
 M.onOptionChanged = function(path)
-    if path == "dashboard.perRow" or path:find("^dashboard%.hide") then Rebuild() end
+    if path:find("^dashboard%.hide") then Rebuild() end
+    if bar and (path == "dashboard.perRow" or path == "dashboard.gap" or path == "dashboard.align" or path == "dashboard.middle") then
+        ns:AfterCombat("dash-layout", Layout)
+    end
     if path:find("^dashboard%.") then M.Refresh() end
 end
 

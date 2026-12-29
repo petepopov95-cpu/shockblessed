@@ -71,6 +71,9 @@ local DEFAULTS = {
         locked = true,
         scale = 1,
         perRow = 4,
+        gap = 8,              -- space between two icons
+        align = "center",     -- where a short row sits: "left", "center" or "right"
+        middle = 0,           -- a gap in the middle of every row, so it stands on both sides of you
         hide = {},            -- [spell name] = true: left out of the square
         rangeDim = true,      -- a spell that cannot reach its target is dimmed
         emergencyByHealth = true, -- the bottom row lights only when your health is low
