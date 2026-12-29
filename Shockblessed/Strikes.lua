@@ -65,6 +65,7 @@ M.SHEETS = {
     judgement = { rows = 4, cols = 8, seconds = 0.5, size = 2.4 },          -- short, and over the enemy (`at`)
     exorcism = { rows = 4, cols = 8, seconds = 0.9, size = 2.6 },           -- one of the clip's two columns
     hammerofjustice = { rows = 4, cols = 8, seconds = 0.8, size = 2.4 },
+    holystrike = { rows = 4, cols = 8, seconds = 0.7, size = 2.6 },
 }
 
 local byName = {}
