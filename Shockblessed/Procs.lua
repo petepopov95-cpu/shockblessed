@@ -429,6 +429,8 @@ local function BuffIDs(def)
     return ids
 end
 
+M.BuffIDs = BuffIDs      -- Effects.lua shows the same buffs
+
 local function LearnIDs()
     if InCombatLockdown() or not C_UnitAuras.GetAuraDataBySpellName then return end
     for _, h in ipairs(extras) do

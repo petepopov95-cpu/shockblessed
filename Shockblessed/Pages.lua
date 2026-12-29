@@ -1736,6 +1736,30 @@ local TABS = {
             { "Proc icons", icons },
         }
     end },
+    { key = "effects", text = "Effects", cards = function()
+        local seals, procs = {}, {}
+        for _, d in ipairs(ns.Effects.LIST) do
+            local list = d.seal and seals or procs
+            list[#list + 1] = HideRow("effects.hide", d.key, d.label, true)
+        end
+        return {
+            { "Around your character", {
+                { note = "Drawn on the screen, not in the world: they stay in the middle and do not follow the sword or a turn of the camera." },
+                { path = "effects.enabled", text = "Show seal and proc effects" },
+                { choice = "effects.when", text = "Show them", options = { { value = "always", text = "Always" }, { value = "fight", text = "In a fight" } } },
+                { step = "effects.strength", text = "Brightness", min = 0.2, max = 1, by = 0.1, fmt = Percent },
+                { button = "Show me all of them", run = function() ns.Effects.Preview() end,
+                    tip = "Plays each effect for four seconds, also the ones you do not have now." },
+            } },
+            { "Fit to your character", {
+                { path = "effects.zoom", text = "Follow the camera distance (not during a fight)" },
+                { step = "effects.size", text = "Size", min = 0.5, max = 2, by = 0.05, fmt = Percent },
+                { step = "effects.height", text = "Higher or lower", min = -100, max = 100, by = 5 },
+            } },
+            { "Seals", seals },
+            { "Procs", procs },
+        }
+    end },
     { key = "bars", text = "Buttons", cards = function()
         local trinkets = { MoveButton() }
         for i, r in ipairs(TRINKETS) do table.insert(trinkets, i, r) end

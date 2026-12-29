@@ -1,0 +1,382 @@
+-------------------------------------------------------------------------------
+-- Shockblessed -- Effects.lua
+--
+-- Moving pictures around your character: one look per seal, one for the
+-- Hexcalibur proc and one for the Soulforge proc.
+--
+-- An addon cannot put anything on the character or the sword in the world, so
+-- these are drawn on the screen, where the character stands. They cannot
+-- follow a swing or a tilted camera, and they are always in front of you: the
+-- pictures therefore leave the body itself free.
+--
+-- Your buffs are secret in a fight. As in Dashboard.lua each effect lives in
+-- an engine aura slot that shows and hides itself; which one is up is never
+-- read. The engine also starts our animations when the buff arrives
+-- (AddAuraShownAnimation). Nothing inside an aura button gets a script, a
+-- hook or a child frame (taint).
+--
+-- Each picture is a sheet of 8 x 4 frames, a 2 second loop
+-- (Media\sb_fx_<key>.tga, made by research/art/make_fx.py).
+-------------------------------------------------------------------------------
+local _, ns = ...
+
+local M = {}
+ns.Effects = M
+
+local MEDIA = "Interface\\AddOns\\Shockblessed\\Media\\"
+local COLS, ROWS, FRAMES, LOOP = 8, 4, 32, 2
+-- A frame is 256 units; the character's 2 yards are 155 of them, and the
+-- frame's centre is the middle of the body.
+local CANVAS, UNITS_PER_YARD = 256, 78
+local BODY_BELOW = 0.8          -- yards from the middle of the screen (the camera looks at the head) to the middle of the body
+local VIEW = 1.12               -- how many yards of height the camera sees per yard of distance [estimate]
+local QUIET = 0.6               -- outside a fight
+
+M.LIST = {
+    { key = "righteousness", label = "Seal of Righteousness", seal = true },
+    { key = "command", label = "Seal of Command", seal = true },
+    { key = "wisdom", label = "Seal of Wisdom", seal = true },
+    { key = "light", label = "Seal of Light", seal = true },
+    { key = "crusader", label = "Seal of the Crusader", seal = true },
+    { key = "justice", label = "Seal of Justice", seal = true },
+    { key = "fury", label = "Seal of Fury", seal = true },
+    { key = "hexcalibur", label = "Hexcalibur", proc = "hexcalibur" },
+    { key = "soulforge", label = "Soulforge, 4 pieces", proc = "soulforge" },
+}
+
+local root                      -- holds everything; only its alpha changes in a fight
+local slots = {}                -- effect key -> { container, ids = "1,2" }
+local show                      -- the preview's own frame
+local previewing = false
+local fighting = false
+local zoomSeen
+
+local function DB() return ns.db.effects end
+
+-------------------------------------------------------------------------------
+-- Drawing. `owner` is an engine aura button while it is being set up, or the
+-- preview's frame. Returns the animation groups that must run while it shows.
+-------------------------------------------------------------------------------
+local function Sheet(owner, key, layer)
+    local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
+    t:SetSize(CANVAS, CANVAS)
+    t:SetPoint("CENTER", owner, "CENTER", 0, 0)
+    t:SetTexture(MEDIA .. "sb_fx_" .. key)
+    t:SetBlendMode("ADD")
+    return t
+end
+
+local function Draw(owner, key)
+    -- Without its animation the texture would show all 32 frames at once, so
+    -- it stays invisible until the first step of the loop (as in Blizzard's
+    -- ActionButtonSpellAlerts.xml).
+    local loop = Sheet(owner, key, 1)
+    loop:SetAlpha(0)
+    local run = loop:CreateAnimationGroup()
+    run:SetLooping("REPEAT")
+    local on = run:CreateAnimation("Alpha")
+    on:SetFromAlpha(1)
+    on:SetToAlpha(1)
+    on:SetDuration(0.001)
+    on:SetOrder(1)
+    local flip = run:CreateAnimation("FlipBook")
+    flip:SetOrder(2)
+    flip:SetDuration(LOOP)
+    flip:SetFlipBookRows(ROWS)
+    flip:SetFlipBookColumns(COLS)
+    flip:SetFlipBookFrames(FRAMES)
+    flip:SetFlipBookFrameWidth(0)
+    flip:SetFlipBookFrameHeight(0)
+
+    -- the moment it arrives: the same picture, bright, growing and fading
+    local burst = Sheet(owner, key, 2)
+    burst:SetTexCoord(0, 1 / COLS, 0, 1 / ROWS)
+    burst:SetAlpha(0)
+    local pop = burst:CreateAnimationGroup()
+    local grow = pop:CreateAnimation("Scale")
+    grow:SetScaleFrom(0.75, 0.75)
+    grow:SetScaleTo(1.35, 1.35)
+    grow:SetDuration(0.55)
+    grow:SetSmoothing("OUT")
+    local fade = pop:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0)
+    fade:SetDuration(0.55)
+    return { run, pop }
+end
+
+-------------------------------------------------------------------------------
+-- Engine slots
+-------------------------------------------------------------------------------
+-- The buff ids of an effect, or nil when you do not have it.
+local function IDs(def)
+    if def.seal then
+        local info = ns.Dashboard.KnownSpell(def.label)
+        return info and { [info.spellID] = true } or nil
+    end
+    for _, d in ipairs(ns.Procs.EXTRA) do
+        if d.key == def.proc then return ns.Procs.BuffIDs(d) end
+    end
+end
+
+local function Fingerprint(ids)
+    local list = {}
+    for id in pairs(ids) do list[#list + 1] = id end
+    table.sort(list)
+    return table.concat(list, ",")
+end
+
+local function BuildSlot(def, ids)
+    local ok, c = pcall(CreateFrame, "AuraContainer", nil, root, "CustomAuraContainerTemplate")
+    if not ok or not c or not c.AddAuraSlot then
+        ns:Diag("fx.engine", "no aura container on this client")
+        return nil
+    end
+    c:SetAllPoints(root)
+    local okSlot, err = pcall(c.AddAuraSlot, c, "fx" .. def.key, "HELPFUL", {
+        candidateFilters = { includeSpellIDs = ids },
+        initializeFrame = function(b)
+            b:EnableMouse(false)
+            b:SetAllPoints(c)
+            local how
+            for _, group in ipairs(Draw(b, def.key)) do
+                if type(b.AddAuraShownAnimation) == "function" then
+                    local okA, errA = pcall(b.AddAuraShownAnimation, b, group)
+                    how = okA and "by the engine" or ("refused: " .. tostring(errA))
+                    if not okA then group:Play() end
+                else
+                    how = "always running"
+                    group:Play()
+                end
+            end
+            ns:Diag("fx.animation", how)
+        end,
+    })
+    if not okSlot then
+        ns:Diag("fx." .. def.key, "slot refused: " .. tostring(err))
+        c:Hide()
+        return nil
+    end
+    c:SetUnit("player")
+    return c
+end
+
+-- Containers are made, shown and hidden out of combat only. A slot's buff ids
+-- are fixed, so a new seal rank gets a new slot.
+local function RefreshSlots()
+    if not root then return end
+    ns:AfterCombat("effects-slots", function()
+        local db = DB()
+        for _, def in ipairs(M.LIST) do
+            local on = db.enabled and not db.hide[def.key]
+            local s = slots[def.key]
+            local ids = on and IDs(def) or nil
+            local mark = ids and Fingerprint(ids)
+            if mark and (not s or s.mark ~= mark) then
+                if s and s.container then s.container:SetEnabled(false); s.container:Hide() end
+                s = { mark = mark, container = BuildSlot(def, ids), on = true }
+                slots[def.key] = s
+            end
+            if s and s.container then
+                on = ids ~= nil
+                if s.on ~= on then
+                    s.on = on
+                    s.container:SetEnabled(on)
+                    s.container:SetShown(on)
+                end
+            end
+        end
+    end)
+end
+
+-------------------------------------------------------------------------------
+-- Place and size. Moving or scaling the frame around an engine slot is
+-- refused in a fight, so the camera is followed between fights only.
+-------------------------------------------------------------------------------
+local function Zoom()
+    if not GetCameraZoom then return nil end
+    local ok, z = pcall(GetCameraZoom)
+    z = ok and ns.Plain(z) or nil
+    return type(z) == "number" and z or nil
+end
+
+local function Fit()
+    if not root or InCombatLockdown() then return end
+    local db = DB()
+    local z = db.zoom and Zoom() or 12
+    zoomSeen = z
+    local height = UIParent:GetHeight() or 768
+    local scale = height / (VIEW * math.max(z, 3)) / UNITS_PER_YARD
+    scale = math.min(2, math.max(0.25, scale)) * (db.size or 1)
+    -- offsets are in the frame's own scale, so the body stays covered at any distance
+    local y = (-BODY_BELOW + (db.height or 0) / 100 * 2) * UNITS_PER_YARD
+    for _, f in ipairs({ root, show }) do
+        f:SetScale(scale)
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, y)
+    end
+end
+
+local function Is(f, ...)
+    if not f then return false end
+    local ok, v = pcall(f, ...)
+    return ok and ns.Plain(v) == true
+end
+
+-- Not on a mount, dead, on a flight path, in a vehicle or in first person.
+local function Away()
+    local z = Zoom()
+    return Is(IsMounted) or Is(UnitIsDeadOrGhost, "player") or Is(UnitOnTaxi, "player")
+        or Is(UnitInVehicle, "player") or (z ~= nil and z < 1.5)
+end
+
+local function Paint()
+    if not root then return end
+    local db = DB()
+    local a = 0
+    if db.enabled and not previewing and not Away() then
+        a = fighting and 1 or db.when == "fight" and 0 or QUIET
+    end
+    a = a * (db.strength or 1)
+    if a ~= root.alpha then
+        root.alpha = a
+        root:SetAlpha(a)
+    end
+end
+
+-------------------------------------------------------------------------------
+-- Preview: our own frame, no buff needed, works in a fight too
+-------------------------------------------------------------------------------
+local turn = 0
+local function Play(def)
+    if not show.looks[def.key] then
+        local f = CreateFrame("Frame", nil, show)
+        f:SetAllPoints(show)
+        f.groups = Draw(f, def.key)
+        show.looks[def.key] = f
+    end
+    for key, f in pairs(show.looks) do f:SetShown(key == def.key) end
+    for _, g in ipairs(show.looks[def.key].groups) do g:Stop(); g:Play() end
+    show.label:SetText(def.label)
+end
+
+local function StopPreview()
+    turn = turn + 1
+    previewing = false
+    show:Hide()
+    for _, f in pairs(show.looks) do
+        for _, g in ipairs(f.groups) do g:Stop() end
+        f:Hide()
+    end
+    Paint()
+end
+
+-- `key`: only that one. Asking again while it plays ends it.
+function M.Preview(key)
+    if not root then return end
+    if previewing then return StopPreview() end
+    local list = {}
+    for _, def in ipairs(M.LIST) do if not key or def.key == key then list[#list + 1] = def end end
+    if #list == 0 then return end
+    turn = turn + 1
+    local mine = turn
+    previewing = true
+    Fit()
+    Paint()
+    show:SetAlpha(DB().strength or 1)
+    show:Show()
+    local function Step(i)
+        if mine ~= turn then return end
+        if not list[i] then return StopPreview() end
+        Play(list[i])
+        C_Timer.After(key and 12 or 4, function() Step(i + 1) end)
+    end
+    Step(1)
+end
+
+-------------------------------------------------------------------------------
+-- Module
+-------------------------------------------------------------------------------
+local function Build()
+    root = CreateFrame("Frame", "ShockblessedEffects", UIParent)
+    show = CreateFrame("Frame", "ShockblessedEffectsPreview", UIParent)
+    for _, f in ipairs({ root, show }) do
+        f:SetSize(CANVAS, CANVAS)
+        f:SetFrameStrata("BACKGROUND")
+        f:EnableMouse(false)
+    end
+    show.looks = {}
+    show.label = show:CreateFontString(nil, "OVERLAY")
+    show.label:SetFont(STANDARD_TEXT_FONT, 14, "OUTLINE")
+    show.label:SetPoint("TOP", show, "BOTTOM", 0, 14)
+    show.label:SetTextColor(1, 0.93, 0.72)
+    show:Hide()
+    fighting = InCombatLockdown() and true or false
+    -- mounts, death and the camera, looked at five times a second
+    local since = 0
+    root:SetScript("OnUpdate", function(_, dt)
+        since = since + dt
+        if since < 0.2 then return end
+        since = 0
+        if not DB().enabled and not previewing then return end
+        if DB().zoom and not InCombatLockdown() then
+            local z = Zoom()
+            if z and math.abs(z - (zoomSeen or 0)) > 0.15 then Fit() end
+        end
+        Paint()
+    end)
+    Fit()
+    Paint()
+end
+
+local function Again()
+    if root then
+        Fit()
+        RefreshSlots()
+        Paint()
+    end
+end
+
+M.events = {
+    PLAYER_LOGIN = Build,
+    PLAYER_ENTERING_WORLD = Again,
+    SPELLS_CHANGED = RefreshSlots,
+    UI_SCALE_CHANGED = Fit,
+    DISPLAY_SIZE_CHANGED = Fit,
+    PLAYER_REGEN_DISABLED = function() fighting = true; Paint() end,
+    PLAYER_REGEN_ENABLED = function() fighting = false; Fit(); Paint() end,
+}
+
+M.onOptionChanged = function(path)
+    if path:find("^effects%.") and root then
+        if previewing then show:SetAlpha(DB().strength or 1) end
+        Again()
+    end
+end
+
+M.slash = {
+    fx = {
+        desc = "seal and proc effects: on, off, test, or test <name> (command, wisdom, hexcalibur ...)",
+        run = function(args)
+            local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
+            if a == "test" then return M.Preview(b ~= "" and b or nil) end
+            local v = ns:ParseToggle(args)
+            if v == nil then v = not DB().enabled end
+            ns:SetOption("effects.enabled", v)
+            ns:Print("seal and proc effects " .. (v and "on" or "off"))
+        end,
+    },
+}
+
+M.dump = function()
+    local names = {}
+    for key, s in pairs(slots) do names[#names + 1] = key .. "=" .. (s.container and s.mark or "FAILED") end
+    table.sort(names)
+    return {
+        ("enabled=%s when=%s strength=%s zoom=%s scale=%.2f alpha=%s"):format(tostring(DB().enabled), tostring(DB().when),
+            tostring(DB().strength), tostring(Zoom()), root and root:GetScale() or 0, tostring(root and root.alpha)),
+        #names > 0 and table.concat(names, " ") or "no slots yet",
+    }
+end
+
+ns:RegisterModule("Effects", M)

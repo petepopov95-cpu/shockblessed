@@ -43,7 +43,7 @@ end
 -------------------------------------------------------------------------------
 -- Places
 -------------------------------------------------------------------------------
-local GROUPS = { "plates", "procs", "dashboard", "trinkets", "consumables" }
+local GROUPS = { "plates", "procs", "dashboard", "effects", "trinkets", "consumables" }
 M.PLACES = {
     world = "Open world", party = "Dungeons", raid = "Raids", pvp = "Battlegrounds",
 }

@@ -33,6 +33,7 @@ Bubble.lua
 Plates.lua
 Procs.lua
 Dashboard.lua
+Effects.lua
 History.lua
 Fights.lua
 StatDash.lua

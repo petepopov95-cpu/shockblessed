@@ -75,6 +75,15 @@ local DEFAULTS = {
         rangeDim = true,      -- a spell that cannot reach its target is dimmed
         emergencyByHealth = true, -- the bottom row lights only when your health is low
     },
+    effects = {
+        enabled = true,       -- moving pictures around your character for seals and procs
+        when = "always",      -- "always" (fainter outside a fight) or "fight"
+        strength = 0.8,
+        size = 1,             -- on top of the size worked out from the camera distance
+        zoom = true,          -- follow the camera distance (outside fights only)
+        height = 0,           -- up or down, in hundredths of the character's height
+        hide = {},            -- [effect key] = true: that one stays off
+    },
     trinkets = {
         enabled = true,       -- the two-button trinket bar
         locked = true,
