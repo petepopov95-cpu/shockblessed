@@ -40,9 +40,13 @@ local DEFAULTS = {
     where = "auto",             -- "auto" (pointer when a unit is under it, else the target), "pointer", "target"
     hide = {},                  -- [key] = true: no strike for that spell
     drop = "auto",              -- how far under the nameplate the enemy's body is: "auto" or pixels
+    big = 1,                    -- on top of the size worked out for a strike that lands on the enemy
 }
 local DROP_FIXED = 80           -- when the nameplate's place cannot be read
 local DROP_SHARE = 0.45         -- "auto": this share of the way from the nameplate down to your own character
+-- A strike on the enemy is sized to the enemy: the further its nameplate is
+-- above your character, the bigger or nearer it is on screen.
+local BODY_WIDE, BODY_MIN, BODY_MAX = 1.7, 170, 440
 
 -- key: the painted icon (sb_spell_<key>) and the sheet (sb_strike_<key>).
 -- at = "target": a blow that lands on the enemy. It goes on the enemy's body
@@ -60,7 +64,7 @@ M.LIST = {
     { name = "Lay on Hands", key = "layonhands", color = { 1.00, 0.90, 0.60 } },
 }
 
--- Sheets made from Petar's clips (tools/make_strike.py): 32 frames of 128 px,
+-- Sheets made from Petar's clips (tools/make_strike.py): 32 frames of 256 px,
 -- 8 in a row. `seconds` is how long the whole strike takes; `size` is its
 -- width as a multiple of the icon size.
 M.SHEETS = {
@@ -95,6 +99,13 @@ end
 
 -- Is a unit under the pointer? true, false, or nil when the game will not say.
 local function Hovering()
+    -- With a mouse button held to steer, the pointer is hidden and parked:
+    -- nothing is under it that you could mean.
+    local look = rawget(_G, "IsMouselooking")
+    if look then
+        local okL, on = pcall(look)
+        if okL and Plain(on) == true then return false end
+    end
     local ok, e = pcall(UnitExists, "mouseover")
     if not ok then return nil end
     e = Plain(e)
@@ -114,6 +125,7 @@ end
 -- fight the enemy stands between its nameplate and your own character, so
 -- "auto" goes a share of that way down. Where the plate's place is hidden,
 -- a fixed distance is used.
+local plateRead                 -- true / false: could the nameplate's place be read (for /sb debug)
 local function Drop(plate)
     local drop = DB().drop
     if type(drop) == "number" then return drop end
@@ -126,13 +138,20 @@ local function Drop(plate)
         local gap = py * ps / us - (cy - 40)            -- from the plate down to your character's middle
         return math.min(260, math.max(40, gap * DROP_SHARE))
     end)
-    return ok and type(d) == "number" and d or DROP_FIXED
+    local read = ok and type(d) == "number"
+    if read ~= plateRead then
+        plateRead = read
+        ns:Diag("strike.plate", read and "the nameplate's place can be read" or "the nameplate's place is hidden; fixed drop")
+    end
+    return read and d or DROP_FIXED
 end
 
 local function OnTarget(f)
     local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, "target")
     if not okP or not plate then return false end
-    return pcall(f.SetPoint, f, "CENTER", plate, "CENTER", 0, -Drop(plate)) and true or false
+    local drop = Drop(plate)
+    if not pcall(f.SetPoint, f, "CENTER", plate, "CENTER", 0, -drop) then return false end
+    return true, drop
 end
 
 -- Puts `f` where the spell went. Returns false when there is no such place.
@@ -140,7 +159,8 @@ local function Place(f, def)
     local where = DB().where
     if def and def.at == "target" and where ~= "pointer" then
         f:ClearAllPoints()
-        if OnTarget(f) then return true end
+        local ok, drop = OnTarget(f)
+        if ok then return true, drop end
     end
     local s = sent
     if not s or GetTime() - s.at > SENT_FOR then
@@ -259,16 +279,19 @@ end
 local function Show(def)
     local db = DB()
     local f = Frame()
-    if not Place(f, def) then
+    local placed, drop = Place(f, def)
+    if not placed then
         counts.nowhere = counts.nowhere + 1
         return false
     end
     local size = db.size or DEFAULTS.size
+    -- on the enemy: as wide as the enemy looks, whatever the icon size is
+    local body = drop and math.min(BODY_MAX, math.max(BODY_MIN, drop * BODY_WIDE)) * (db.big or 1) or nil
     f:SetAlpha(db.strength or DEFAULTS.strength)
     local sheet = M.SHEETS[def.key]
     if sheet then
         f.sheet:SetTexture(MEDIA .. "sb_strike_" .. def.key)
-        local wide = size * (sheet.size or 2.4)
+        local wide = body or size * (sheet.size or 2.4)
         f.sheet:SetSize(wide, wide)
         f.flip:SetDuration(sheet.seconds or 1)
         f.flip:SetFlipBookRows(sheet.rows)
@@ -279,6 +302,7 @@ local function Show(def)
         f.play:Play()
     else
         local c = def.color
+        if body then size = body / 2.4 end
         f.icon:SetTexture(Picture(def))
         f.icon:SetSize(size, size)
         f.glow:SetSize(size * 2.2, size * 2.2)
@@ -420,7 +444,7 @@ local WHERE = { auto = true, pointer = true, target = true }
 
 M.slash = {
     strike = {
-        desc = "cast strikes: on, off, test, test <spell>, size <30-120>, where auto|pointer|target, drop auto|<0-300>",
+        desc = "cast strikes: on, off, test, test <spell>, size <30-120>, where auto|pointer|target, drop auto|<0-300>, big <0.4-3>",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
             if a == "test" then
@@ -433,6 +457,12 @@ M.slash = {
                 if not n or n < 30 or n > 120 then return ns:Print("size is a number from 30 to 120") end
                 ns:SetOption("strikes.size", n)
                 return ns:Print("cast strikes size " .. n)
+            end
+            if a == "big" then
+                local n = tonumber(b)
+                if not n or n < 0.4 or n > 3 then return ns:Print("big is a number from 0.4 to 3 (1 is the worked-out size)") end
+                ns:SetOption("strikes.big", n)
+                return ns:Print("strikes on the enemy: " .. n .. " times the worked-out size")
             end
             if a == "drop" then
                 local n = tonumber(b)
@@ -459,7 +489,7 @@ M.dump = function()
     for _, def in ipairs(M.LIST) do if def.id then known = known + 1 end end
     return {
         ("enabled=%s where=%s size=%s drop=%s spells=%d/%d"):format(tostring(db.enabled), tostring(db.where),
-            tostring(db.size), tostring(db.drop), known, #M.LIST),
+            tostring(db.size), tostring(db.drop) .. " big=" .. tostring(db.big) .. " plate=" .. tostring(plateRead), known, #M.LIST),
         ("by event=%d by cooldown=%d hidden events=%d shown=%d no place=%d"):format(
             counts.event, counts.cooldown, counts.secret, counts.shown, counts.nowhere),
     }

@@ -1,5 +1,5 @@
-"""Turn a clip (light on black) into a strike sheet: 32 frames of 128 px, 8 x 4,
-1024 x 512, 32-bit TGA for additive drawing.
+"""Turn a clip (light on black) into a strike sheet: 32 frames of 256 px (SB_CELL), 8 x 4,
+2048 x 1024, 32-bit TGA for additive drawing.
 usage: make_strike.py <clip> <out.tga> <start s> <end s> [left|right|all] [preview.png] [cap px]"""
 import subprocess, sys, tempfile, os, glob
 from PIL import Image, ImageChops
@@ -7,7 +7,7 @@ clip, out, t0, t1 = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv
 side = sys.argv[5] if len(sys.argv) > 5 else "all"
 prev = sys.argv[6] if len(sys.argv) > 6 else None
 cap = float(sys.argv[7]) if len(sys.argv) > 7 else None   # most pixels from the middle to the edge of the cut
-N, CELL, COLS = 32, 128, 8
+N, CELL, COLS = 32, int(os.environ.get("SB_CELL", "256")), 8
 if t1 <= t0: sys.exit("end must be after start")
 with tempfile.TemporaryDirectory() as d:
     fps = N / (t1 - t0)
