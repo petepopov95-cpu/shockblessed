@@ -36,7 +36,9 @@ local QUIET = 0.6               -- outside a fight
 M.LIST = {
     { key = "righteousness", rows = 8, label = "Seal of Righteousness", seal = true },
     { key = "command", rows = 8, label = "Seal of Command", seal = true },
-    { key = "wisdom", rows = 8, label = "Seal of Wisdom", seal = true },
+    -- the lattice fills a small part of the canvas, so only that part is in the sheet, magnified
+    -- 1.64 times: drawn smaller and off to the left, it is that much sharper up close
+    { key = "wisdom", rows = 8, size = 0.61, x = -63, y = 11, label = "Seal of Wisdom", seal = true },
     { key = "light", rows = 8, label = "Seal of Light", seal = true },
     { key = "crusader", rows = 8, label = "Seal of the Crusader", seal = true },
     { key = "justice", rows = 8, label = "Seal of Justice", seal = true },
@@ -71,7 +73,7 @@ local function Sheet(owner, def, layer)
     local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
     local side = CANVAS * (def.size or 1)
     t:SetSize(side, side)
-    t:SetPoint("CENTER", owner, "CENTER", 0, def.y or 0)
+    t:SetPoint("CENTER", owner, "CENTER", def.x or 0, def.y or 0)
     t:SetTexture(MEDIA .. "sb_fx_" .. def.key)
     t:SetBlendMode("ADD")
     return t
@@ -244,7 +246,7 @@ local function Resize(ratio, rootY)
     for _, d in ipairs(drawn) do
         local side = CANVAS * (d.def.size or 1) * ratio
         d.t:SetSize(side, side)
-        d.t:SetPoint("CENTER", d.owner, "CENTER", 0, rootY * (ratio - 1) + (d.def.y or 0) * ratio)
+        d.t:SetPoint("CENTER", d.owner, "CENTER", (d.def.x or 0) * ratio, rootY * (ratio - 1) + (d.def.y or 0) * ratio)
     end
 end
 
