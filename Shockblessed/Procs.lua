@@ -382,6 +382,8 @@ end
 -- holder with an engine aura container filtered to the buff; the engine
 -- shows the icon and drives seconds and wheel. No overlay of our own.
 -------------------------------------------------------------------------------
+-- `art` is our own picture, laid over the one the engine draws for the buff.
+local MEDIA = "Interface\\AddOns\\Shockblessed\\Media\\"
 M.EXTRA = {
     { key = "emblem", label = "EMBLEM", buff = 1318930, item = 22268,
       icon = "Interface\\Icons\\INV_Jewelry_Talisman_09", x = 70, y = 180 },
@@ -393,7 +395,7 @@ M.EXTRA = {
       icon = "Interface\\Icons\\Spell_Nature_GroundingTotem", beside = 2 },
     -- Hexcalibur (item 278661), chance on hit: +50 spell damage and healing (10 s)
     { key = "hexcalibur", label = "HEXCALIBUR", buff = 1308843,
-      icon = 7816780, beside = 3 },
+      icon = 7816780, art = MEDIA .. "sb_proc_hexcalibur", beside = 3 },
 }
 local extras = {}
 
@@ -451,7 +453,7 @@ local function BuildExtra(def)
     end)
     h.placeholder = h:CreateTexture(nil, "BACKGROUND")
     h.placeholder:SetAllPoints()
-    h.placeholder:SetTexture(def.beside and C_Spell.GetSpellTexture(def.buff) or def.icon)
+    h.placeholder:SetTexture(def.art or def.beside and C_Spell.GetSpellTexture(def.buff) or def.icon)
     h.placeholder:SetAlpha(0.5)
     h.hint = h:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     if def.beside then      -- neighbours: a short name underneath, so the hints do not run together
@@ -472,6 +474,12 @@ local function BuildExtra(def)
                 b:SetSize(DB().size, DB().size)
                 b:SetPoint("CENTER", c, "CENTER")
                 b:SetIcon(Decorate(b, false, def.label, nil, def.calm))
+                if def.art then
+                    local art = b:CreateTexture(nil, "ARTWORK", nil, 1)
+                    art:SetAllPoints()
+                    art:SetTexCoord(0.04, 0.96, 0.04, 0.96)
+                    art:SetTexture(def.art)
+                end
                 local report = {}
                 if type(b.SetDurationText) == "function" then
                     local fs = b:CreateFontString(nil, "OVERLAY", nil, 7)
