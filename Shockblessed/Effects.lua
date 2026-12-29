@@ -43,9 +43,15 @@ M.LIST = {
     { key = "fury", rows = 8, label = "Seal of Fury", seal = true },
     { key = "hexcalibur", rows = 8, label = "Hexcalibur", proc = "hexcalibur" },
     { key = "soulforge", rows = 8, label = "Soulforge, 4 pieces", proc = "soulforge" },
+    -- Auras: a thin sigil on the floor, wider than anything a seal draws,
+    -- centred on the feet (80 units below the middle), slow and faint,
+    -- because it is up for hours together with a seal.
+    { key = "retribution", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.45, label = "Retribution Aura", aura = true },
+    { key = "concentration", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.45, label = "Concentration Aura", aura = true },
 }
 
 local root                      -- holds everything; only its alpha changes in a fight
+local wrath                     -- Holy Wrath's own frame (a cast, not a buff)
 local slots = {}                -- effect key -> { container, ids = "1,2" }
 local show                      -- the preview's own frame
 local previewing = false
@@ -59,32 +65,33 @@ local function DB() return ns.db.effects end
 -- preview's frame. Returns the animation groups with the engine method that
 -- starts each: the loop while the buff shows.
 -------------------------------------------------------------------------------
-local function Sheet(owner, key, layer)
+local function Sheet(owner, def, layer)
     local t = owner:CreateTexture(nil, "ARTWORK", nil, layer)
-    t:SetSize(CANVAS, CANVAS)
-    t:SetPoint("CENTER", owner, "CENTER", 0, 0)
-    t:SetTexture(MEDIA .. "sb_fx_" .. key)
+    local side = CANVAS * (def.size or 1)
+    t:SetSize(side, side)
+    t:SetPoint("CENTER", owner, "CENTER", 0, def.y or 0)
+    t:SetTexture(MEDIA .. "sb_fx_" .. def.key)
     t:SetBlendMode("ADD")
     return t
 end
 
 local function Draw(owner, def)
-    local key, rows = def.key, def.rows or 4
+    local rows, strength = def.rows or 4, def.alpha or 1
     -- Without its animation the texture would show all 32 frames at once, so
     -- it stays invisible until the first step of the loop (as in Blizzard's
     -- ActionButtonSpellAlerts.xml).
-    local loop = Sheet(owner, key, 1)
+    local loop = Sheet(owner, def, 1)
     loop:SetAlpha(0)
     local run = loop:CreateAnimationGroup()
     run:SetLooping("REPEAT")
     local on = run:CreateAnimation("Alpha")
-    on:SetFromAlpha(1)
-    on:SetToAlpha(1)
+    on:SetFromAlpha(strength)
+    on:SetToAlpha(strength)
     on:SetDuration(0.001)
     on:SetOrder(1)
     local flip = run:CreateAnimation("FlipBook")
     flip:SetOrder(2)
-    flip:SetDuration(rows * COLS / FPS)
+    flip:SetDuration(rows * COLS / (def.fps or FPS))
     flip:SetFlipBookRows(rows)
     flip:SetFlipBookColumns(COLS)
     flip:SetFlipBookFrames(rows * COLS)
@@ -101,7 +108,7 @@ end
 -------------------------------------------------------------------------------
 -- The buff ids of an effect, or nil when you do not have it.
 local function IDs(def)
-    if def.seal then
+    if def.seal or def.aura then
         local info = ns.Dashboard.KnownSpell(def.label)
         return info and { [info.spellID] = true } or nil
     end
@@ -200,7 +207,7 @@ local function Fit()
     scale = math.min(2, math.max(0.25, scale)) * (db.size or 1)
     -- offsets are in the frame's own scale, so the body stays covered at any distance
     local y = (-BODY_BELOW + (db.height or 0) / 100 * 2) * UNITS_PER_YARD
-    for _, f in ipairs({ root, show }) do
+    for _, f in ipairs({ root, show, wrath }) do
         f:SetScale(scale)
         f:ClearAllPoints()
         f:SetPoint("CENTER", UIParent, "CENTER", 0, y)
@@ -354,9 +361,137 @@ function M.Double()
 end
 
 -------------------------------------------------------------------------------
+-- Holy Wrath. A cast, not a buff, so no engine slot: two sheets played once on
+-- our own plain frame (nothing protected, so a fight is no obstacle). The
+-- charge plays while the spell is being cast, the release when it goes off.
+-- Known from the player's cast events while their spell id is readable, and
+-- for the release also from the spell's cooldown starting (the ready
+-- square's signal), whichever comes first.
+-------------------------------------------------------------------------------
+M.WRATH = { key = "holywrath", label = "Holy Wrath" }
+local WRATH = {
+    charge = { key = "wrath_charge", rows = 4, seconds = 2.0, size = 1.5, y = -47 },
+    release = { key = "wrath_release", rows = 4, seconds = 2.0, size = 1.8, y = -43 },
+}
+local wrathID, wrathCooling, wrathLast
+local wrathSeen = { start = 0, event = 0, cooldown = 0, secret = 0 }
+
+local function Shot(part)
+    local t = Sheet(wrath, part, 1)
+    t:SetAlpha(0)
+    local g = t:CreateAnimationGroup()
+    local on = g:CreateAnimation("Alpha")
+    on:SetFromAlpha(1)
+    on:SetToAlpha(1)
+    on:SetDuration(0.001)
+    on:SetOrder(1)
+    local flip = g:CreateAnimation("FlipBook")
+    flip:SetOrder(2)
+    flip:SetDuration(part.seconds)
+    flip:SetFlipBookRows(part.rows)
+    flip:SetFlipBookColumns(COLS)
+    flip:SetFlipBookFrames(part.rows * COLS)
+    flip:SetFlipBookFrameWidth(0)
+    flip:SetFlipBookFrameHeight(0)
+    part.group = g
+end
+
+-- `which`: "charge", "release" or nil to stop both. `test`: also when switched off.
+local function Wrath(which, test)
+    if not wrath then return end
+    for name, part in pairs(WRATH) do
+        if part.group and (name ~= which) then part.group:Stop() end
+    end
+    if not which then return end
+    local db = DB()
+    if not test and (not db.enabled or db.hide.holywrath or Away()) then return end
+    wrath:SetAlpha(db.strength or 1)
+    WRATH[which].group:Stop()
+    WRATH[which].group:Play()
+end
+
+local function WrathReleased(how)
+    local now = GetTime()
+    if wrathLast and now - wrathLast < 1.5 then return end      -- the event and the cooldown both tell
+    wrathLast = now
+    wrathSeen[how] = wrathSeen[how] + 1
+    Wrath("release")
+end
+
+local function WrathEvent(event, _, _, spellID)
+    spellID = ns.Plain(spellID)
+    if spellID == nil then
+        wrathSeen.secret = wrathSeen.secret + 1
+        return
+    end
+    if not wrathID or spellID ~= wrathID then return end
+    if event == "UNIT_SPELLCAST_START" then
+        wrathSeen.start = wrathSeen.start + 1
+        Wrath("charge")
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        WrathReleased("event")
+    else
+        local g = WRATH.charge.group                           -- interrupted, moved, failed; also sent after a cast that went off
+        if g then g:Stop() end
+    end
+end
+
+local function WrathCooldown()
+    if not wrathID or not wrath then return end
+    local ok, info = pcall(C_Spell.GetSpellCooldown, wrathID)
+    if not ok or type(info) ~= "table" then return end
+    local active, gcd = ns.Plain(info.isActive), ns.Plain(info.isOnGCD)
+    local cooling = wrathCooling
+    if active == false then
+        cooling = false
+    elseif active == true then
+        if gcd == false then cooling = true end
+    else                                                        -- a client without the flag
+        local d = ns.Plain(info.duration)
+        if type(d) == "number" then cooling = d > 1.6 end
+    end
+    if cooling and wrathCooling == false then WrathReleased("cooldown") end
+    wrathCooling = cooling
+end
+
+local function WrathLearn()
+    local info = ns.Dashboard.KnownSpell(M.WRATH.label)
+    local id = info and info.spellID or nil
+    if id ~= wrathID then wrathID, wrathCooling = id, nil end
+    WrathCooldown()
+end
+
+local function BuildWrath()
+    wrath = CreateFrame("Frame", "ShockblessedEffectsCast", UIParent)
+    wrath:SetSize(CANVAS, CANVAS)
+    wrath:SetFrameStrata("BACKGROUND")
+    wrath:EnableMouse(false)
+    Shot(WRATH.charge)
+    Shot(WRATH.release)
+    local ears = CreateFrame("Frame")
+    ears:SetScript("OnEvent", function(_, event, ...)
+        local ok, err = pcall(WrathEvent, event, ...)
+        if not ok then ns:Diag("fx.wrath", tostring(err)) end
+    end)
+    for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_STOP",
+        "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
+        if not pcall(ears.RegisterUnitEvent, ears, event, "player") then ns:Diag("fx.wrath", "no event " .. event) end
+    end
+end
+
+-- the charge, then the release, without casting
+function M.PreviewWrath()
+    if not wrath then return end
+    Fit()
+    Wrath("charge", true)
+    C_Timer.After(WRATH.charge.seconds, function() Wrath("release", true) end)
+end
+
+-------------------------------------------------------------------------------
 -- Module
 -------------------------------------------------------------------------------
 local function Build()
+    BuildWrath()
     root = CreateFrame("Frame", "ShockblessedEffects", UIParent)
     show = CreateFrame("Frame", "ShockblessedEffectsPreview", UIParent)
     for _, f in ipairs({ root, show }) do
@@ -391,6 +526,7 @@ end
 local function Again()
     if root then
         Fit()
+        WrathLearn()
         RefreshSlots()
         Paint()
     end
@@ -399,7 +535,8 @@ end
 M.events = {
     PLAYER_LOGIN = Build,
     PLAYER_ENTERING_WORLD = Again,
-    SPELLS_CHANGED = RefreshSlots,
+    SPELLS_CHANGED = function() WrathLearn(); RefreshSlots() end,
+    SPELL_UPDATE_COOLDOWN = WrathCooldown,
     UI_SCALE_CHANGED = Fit,
     DISPLAY_SIZE_CHANGED = Fit,
     PLAYER_REGEN_DISABLED = function() fighting = true; Paint() end,
@@ -415,10 +552,11 @@ end
 
 M.slash = {
     fx = {
-        desc = "seal and proc effects: on, off, test, test <name> (command, wisdom, hexcalibur ...), or test double",
+        desc = "seal and proc effects: on, off, test, test <name> (command, wisdom, retribution, hexcalibur ...), test holywrath, or test double",
         run = function(args)
             local a, b = (args or ""):lower():match("^%s*(%S*)%s*(%S*)")
             if a == "test" and b == "double" then return M.Double() end
+            if a == "test" and (b == "holywrath" or b == "wrath") then return M.PreviewWrath() end
             if a == "test" then return M.Preview(b ~= "" and b or nil) end
             local v = ns:ParseToggle(args)
             if v == nil then v = not DB().enabled end
@@ -436,6 +574,8 @@ M.dump = function()
         ("enabled=%s when=%s strength=%s zoom=%s scale=%.2f alpha=%s"):format(tostring(DB().enabled), tostring(DB().when),
             tostring(DB().strength), tostring(Zoom()), root and root:GetScale() or 0, tostring(root and root.alpha)),
         #names > 0 and table.concat(names, " ") or "no slots yet",
+        ("holy wrath: id=%s casts seen=%d released by event=%d by cooldown=%d hidden events=%d"):format(tostring(wrathID),
+            wrathSeen.start, wrathSeen.event, wrathSeen.cooldown, wrathSeen.secret),
         "spirit double: " .. (double and table.concat(double.took or {}, ", ") or "not tried yet"),
     }
 end

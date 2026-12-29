@@ -1740,11 +1740,17 @@ local TABS = {
         }
     end },
     { key = "effects", text = "Effects", cards = function()
-        local seals, procs = {}, {}
+        local seals, procs, auras = {}, {}, {}
         for _, d in ipairs(ns.Effects.LIST) do
-            local list = d.seal and seals or procs
+            local list = d.seal and seals or d.aura and auras or procs
             list[#list + 1] = HideRow("effects.hide", d.key, d.label, true)
         end
+        auras[#auras + 1] = { note = "A thin sigil on the floor around you while the aura is up. It follows the two settings above: when to show, and brightness." }
+        local spells = {
+            HideRow("effects.hide", ns.Effects.WRATH.key, ns.Effects.WRATH.label, true),
+            { button = "Show me Holy Wrath", run = function() ns.Effects.PreviewWrath() end,
+                tip = "Plays the charge and the release once, without casting." },
+        }
         return {
             { "Around your character", {
                 { note = "Drawn on the screen, not in the world: they stay in the middle and do not follow the sword or a turn of the camera." },
@@ -1760,7 +1766,9 @@ local TABS = {
                 { step = "effects.height", text = "Higher or lower", min = -100, max = 100, by = 5 },
             } },
             { "Seals", seals },
+            { "Auras", auras },
             { "Procs", procs },
+            { "Spells", spells },
         }
     end },
     { key = "bars", text = "Buttons", cards = function()
