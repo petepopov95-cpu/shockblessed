@@ -33,8 +33,8 @@ local MIN_SCALE, MAX_SCALE = 0.5, 2
 -- The crescent: the painted band (Media\sb_ui_crescent, 1024 x 512) and where
 -- its plates are, in pixels of that picture. Sizes are shares of its width.
 local CRESCENT = {
-    width = 460,                    -- on a screen 1080 high; fits between the unit frames and above the bars
-    y = -321,                       -- its middle, from the middle of the screen
+    width = 540,                    -- on a screen 1080 high (460 fitted between the frames; the icons were too small)
+    y = -341,                       -- its middle, from the middle of the screen: the tips stay just under the unit frames
     seal = { 512, 336, 0.075 },     -- x, y, size: the seal in the big middle plate
     last = { 512, 428, 0.046, 0.058 }, -- the small row under it: x, y, size, step
     tile = 0.053,                   -- a spell on a side plate: as large as the narrowest plates allow
@@ -42,6 +42,7 @@ local CRESCENT = {
     side = { { 200, 340 }, { 270, 300 }, { 337, 255 }, { 392, 208 }, { 428, 152 } },
 }
 local QUIET = 0.65                  -- how solid the small utility row is, in a fight too
+local FADE_IN = 0.35                -- a spell coming back fades into its place
 local SEALS = {
     "Seal of Righteousness", "Seal of Command", "Seal of the Crusader",
     "Seal of Wisdom", "Seal of Light", "Seal of Justice", "Seal of Fury",
@@ -181,7 +182,7 @@ local function NewTile(parent, size)
     ring:SetTexture(MEDIA .. "sb_ui_pop")
     ring:SetBlendMode("ADD")
     ring:SetPoint("CENTER")
-    ring:SetSize(size * 2.1, size * 2.1)
+    ring:SetSize(size * 2.6, size * 2.6)
     ring:SetAlpha(0)
     local ok, pop = pcall(function()
         local g = ring:CreateAnimationGroup()
@@ -496,7 +497,16 @@ local function PaintAll(live)
         end
         local alpha = ready and (t.size == SMALL and QUIET or 1) * (near and 1 or DIM) or 0
         if alpha ~= t.alpha then
-            t:SetAlpha(alpha)
+            if alpha > 0 and t.ready == false and not arranging then
+                -- back from its cooldown: it fades into view (the square's OnUpdate does it)
+                t.fadeAt, t.fadeTo = GetTime(), alpha
+                t:SetAlpha(0)
+            elseif t.fadeAt and alpha > 0 then
+                t.fadeTo = alpha                -- still fading in, towards a new strength
+            else
+                t.fadeAt = nil
+                t:SetAlpha(alpha)
+            end
             t.alpha = alpha
         end
         if near ~= t.near then
@@ -1020,6 +1030,19 @@ local function Build()
     -- cooldowns and the 20% health line do not always announce themselves
     local t = 0
     bar:SetScript("OnUpdate", function(_, dt)
+        local now
+        for _, tile in ipairs(tiles) do
+            if tile.fadeAt then
+                now = now or GetTime()
+                local k = (now - tile.fadeAt) / FADE_IN
+                if k >= 1 then
+                    tile.fadeAt = nil
+                    tile:SetAlpha(tile.fadeTo)
+                else
+                    tile:SetAlpha(tile.fadeTo * math.max(0, k))
+                end
+            end
+        end
         t = t + dt
         if t < 0.2 then return end
         t = 0
