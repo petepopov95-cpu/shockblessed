@@ -169,6 +169,8 @@ local function BuildSlot(def, ids)
         return nil
     end
     c:SetAllPoints(root)
+    -- What lies in front: aura rings at the back, the seal over them, a proc over both (Petar, 29 Dec).
+    pcall(c.SetFrameLevel, c, root:GetFrameLevel() + (def.aura and 1 or def.seal and 10 or 20))
     local okSlot, err = pcall(c.AddAuraSlot, c, "fx" .. def.key, "HELPFUL", {
         candidateFilters = { includeSpellIDs = ids },
         initializeFrame = function(b)
