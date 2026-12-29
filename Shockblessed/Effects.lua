@@ -31,7 +31,7 @@ local COLS, FPS = 8, 16
 local CANVAS, UNITS_PER_YARD = 256, 78
 local BODY_BELOW = 0.8          -- yards from the middle of the screen (the camera looks at the head) to the middle of the body
 local VIEW = 1.12               -- how many yards of height the camera sees per yard of distance [estimate]
-local QUIET = 0.6               -- outside a fight
+local QUIET = 1                 -- outside a fight: as solid as in one (Petar, 29 Dec: too transparent)
 
 M.LIST = {
     { key = "righteousness", rows = 8, label = "Seal of Righteousness", seal = true },
@@ -44,12 +44,14 @@ M.LIST = {
     { key = "justice", rows = 8, label = "Seal of Justice", seal = true },
     { key = "fury", rows = 8, label = "Seal of Fury", seal = true },
     { key = "hexcalibur", rows = 8, label = "Hexcalibur", proc = "hexcalibur" },
-    { key = "soulforge", rows = 8, label = "Soulforge, 4 pieces", proc = "soulforge" },
+    { key = "soulforge", rows = 8, add = true, label = "Soulforge, 4 pieces", proc = "soulforge" },
     -- Auras: a thin sigil on the floor, wider than anything a seal draws,
-    -- centred on the feet (80 units below the middle), slow and faint,
+    -- centred on the feet (80 units below the middle), slow,
     -- because it is up for hours together with a seal.
-    { key = "retribution", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.45, label = "Retribution Aura", aura = true },
-    { key = "concentration", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.45, label = "Concentration Aura", aura = true },
+    { key = "retribution", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.9, label = "Retribution Aura", aura = true },
+    { key = "concentration", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.9, label = "Concentration Aura", aura = true },
+    -- stand-in until it has art of its own: Concentration's glyph ring in pale gold
+    { key = "devotion", rows = 4, fps = 8, size = 1.3, y = -80, alpha = 0.9, label = "Devotion Aura", aura = true },
 }
 
 local root                      -- holds everything; only its alpha changes in a fight
@@ -75,7 +77,9 @@ local function Sheet(owner, def, layer)
     t:SetSize(side, side)
     t:SetPoint("CENTER", owner, "CENTER", def.x or 0, def.y or 0)
     t:SetTexture(MEDIA .. "sb_fx_" .. def.key)
-    t:SetBlendMode("ADD")
+    -- Solid by default: the sheet's alpha says what covers the world behind it. `add = true` is
+    -- light laid over the picture instead, for what is drawn across the character's body.
+    t:SetBlendMode(def.add and "ADD" or "BLEND")
     return t
 end
 
@@ -444,8 +448,8 @@ end
 -------------------------------------------------------------------------------
 M.WRATH = { key = "holywrath", label = "Holy Wrath" }
 local WRATH = {
-    charge = { key = "wrath_charge", rows = 4, seconds = 2.0, size = 1.5, y = -47 },
-    release = { key = "wrath_release", rows = 4, seconds = 2.0, size = 1.8, y = -43 },
+    charge = { key = "wrath_charge", add = true, rows = 4, seconds = 2.0, size = 1.5, y = -47 },
+    release = { key = "wrath_release", add = true, rows = 4, seconds = 2.0, size = 1.8, y = -43 },
 }
 local wrathID, wrathCooling, wrathLast
 local wrathSeen = { start = 0, event = 0, cooldown = 0, secret = 0 }
@@ -580,6 +584,11 @@ local function Build()
     show.label:SetTextColor(1, 0.93, 0.72)
     show:Hide()
     fighting = InCombatLockdown() and true or false
+    -- once: the effects became solid pictures, and the old 80% default made them see-through
+    if not DB().solid then
+        DB().solid = true
+        if (DB().strength or 0.8) <= 0.8 then DB().strength = 1 end
+    end
     -- mounts, death and the camera, looked at five times a second
     local since, learnIn = 0, 0
     root:SetScript("OnUpdate", function(_, dt)
