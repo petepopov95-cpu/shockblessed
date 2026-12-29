@@ -84,7 +84,7 @@ end
 -- Looking down also brings everything closer to the middle of the screen, where the camera's own
 -- turning point is: your feet lie right under it from straight above. The same number says by how
 -- much: 1 for the low camera the places were made for, 0 from straight above.
-local TOP = 78
+local TOP = 0
 local AURA = { aura = true }
 local function Look()
     local tall = Tall(AURA)
@@ -398,8 +398,9 @@ local function Fit()
     for _, f in ipairs({ root, show, wrath }) do
         f:SetScale(scale)
         f:ClearAllPoints()
-        -- From straight above you do not stand on the middle of the screen but a fixed stretch above
-        -- it (seen in Petar's screenshots, 29 Dec; why is not known: `top`, in screen units).
+        -- From straight above you stand on the middle of the screen. `top` (screen units) is there
+        -- should that ever be off; 78 was tried on a misread screenshot and overshot (29 Dec).
+        if not db.topReset then db.topReset = true; db.top = nil end
         local look = math.min(1, Look())
         f:SetPoint("CENTER", UIParent, "CENTER", 0, y * look + (db.top or TOP) / scale * (1 - look))
     end
