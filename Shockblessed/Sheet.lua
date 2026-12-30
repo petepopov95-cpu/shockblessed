@@ -928,7 +928,38 @@ local function Header(parent, y, width, list)
         why:SetText(T.Hex("text3", GP.info[cur].why))
         if why.SetWordWrap then why:SetWordWrap(false) end
     end
-    return 130
+
+    -- the gear score: everything worn against the best set there is, for PvE or PvP
+    local GS = ns.GearScore
+    local okScore, res = pcall(function() return GS and GS.Compute() end)
+    if not (okScore and res) then return 130 end
+    local lab2 = T.Text(card, "meta")
+    lab2:SetPoint("TOPLEFT", 12, -136)
+    lab2:SetText("Gear score")
+    local sx = 12 + math.floor((lab2:GetStringWidth() or 70) + 10)
+    for _, key in ipairs({ "pve", "pvp" }) do
+        local info = ns.GearScoreData.modes[key]
+        local b = T.Button(card, info.label, "secondary", nil, function()
+            GS.SetMode(key)
+            Rebuild()
+        end, 22)
+        b:SetPoint("TOPLEFT", sx, -130)
+        b:SetSelected(res.mode == key)
+        T.Tip(b, info.label, info.why .. " 100 means you wear the best set that exists today, raid drops and honour gear included. Enchants are not counted.")
+        sx = sx + b:GetWidth() + 6
+    end
+    local num = T.Text(card, "meta")
+    num:SetPoint("TOPLEFT", sx + 8, -136)
+    num:SetText(T.Hex(res.score >= 85 and "good" or (res.score >= 60 and "warn" or "bad"), ("%.0f / 100"):format(res.score))
+        .. T.Hex("text3", ("   best without raiding: %.0f"):format(res.noRaid)))
+    local stats = T.Text(card, "meta")
+    stats:SetPoint("TOPLEFT", 12, -160)
+    stats:SetPoint("RIGHT", -12, 0)
+    card:SetHeight(184)
+    stats:SetText(T.Hex("text3", "You / best set:   " .. GS.StatLine(res)
+        .. (#res.unread > 0 and ("   (%d piece(s) not read)"):format(#res.unread) or "")))
+    if stats.SetWordWrap then stats:SetWordWrap(false) end
+    return 184
 end
 
 local function Doll(parent, y, width, list, byKey)
