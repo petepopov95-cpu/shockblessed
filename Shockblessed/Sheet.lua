@@ -929,37 +929,49 @@ local function Header(parent, y, width, list)
         if why.SetWordWrap then why:SetWordWrap(false) end
     end
 
-    -- the gear score: everything worn against the best set there is, for PvE or PvP
+    -- the gear score: everything worn against a target set, for PvE or PvP
     local GS = ns.GearScore
     local okScore, res = pcall(function() return GS and GS.Compute() end)
     if not (okScore and res) then return 130 end
-    local lab2 = T.Text(card, "meta")
-    lab2:SetPoint("TOPLEFT", 12, -136)
-    lab2:SetText("Gear score")
-    local sx = 12 + math.floor((lab2:GetStringWidth() or 70) + 10)
-    for _, key in ipairs({ "pve", "pvp" }) do
-        local info = ns.GearScoreData.modes[key]
-        local b = T.Button(card, info.label, "secondary", nil, function()
-            GS.SetMode(key)
-            Rebuild()
-        end, 22)
-        b:SetPoint("TOPLEFT", sx, -130)
-        b:SetSelected(res.mode == key)
-        T.Tip(b, info.label, info.why .. " 100 means you wear the best set that exists today, raid drops and honour gear included. Enchants are not counted.")
-        sx = sx + b:GetWidth() + 6
+    local function Row(yy, label, keys, infoOf, current, pick)
+        local lab = T.Text(card, "meta")
+        lab:SetPoint("TOPLEFT", 12, yy - 6)
+        lab:SetText(label)
+        local sx = 12 + math.floor((lab:GetStringWidth() or 70) + 10)
+        for _, key in ipairs(keys) do
+            local info = infoOf(key)
+            local b = T.Button(card, info.label, "secondary", nil, function()
+                pick(key)
+                Rebuild()
+            end, 22)
+            b:SetPoint("TOPLEFT", sx, yy)
+            b:SetSelected(current == key)
+            T.Tip(b, info.label, info.why)
+            sx = sx + b:GetWidth() + 6
+        end
+        return sx
     end
+    local sx = Row(-130, "Gear score", { "pve", "pvp" }, function(k) return ns.GearScoreData.modes[k] end, res.mode, GS.SetMode)
     local num = T.Text(card, "meta")
     num:SetPoint("TOPLEFT", sx + 8, -136)
-    num:SetText(T.Hex(res.score >= 85 and "good" or (res.score >= 60 and "warn" or "bad"), ("%.0f / 100"):format(res.score))
-        .. T.Hex("text3", ("   best without raiding: %.0f"):format(res.noRaid)))
+    num:SetText(T.Hex(res.score >= 85 and "good" or (res.score >= 60 and "warn" or "bad"), ("%.0f / 100"):format(res.score)))
+    sx = Row(-158, "Measured against", { "raid", "pre" }, function(k) return GS.TARGETS[k] end, res.target, GS.SetTarget)
+    local other = T.Text(card, "meta")
+    other:SetPoint("TOPLEFT", sx + 8, -164)
+    other:SetText(T.Hex("text3", ("%s: %.0f"):format(GS.TARGETS[res.otherTarget].short, res.otherScore)))
     local stats = T.Text(card, "meta")
-    stats:SetPoint("TOPLEFT", 12, -160)
+    stats:SetPoint("TOPLEFT", 12, -188)
     stats:SetPoint("RIGHT", -12, 0)
-    card:SetHeight(184)
-    stats:SetText(T.Hex("text3", "You / best set:   " .. GS.StatLine(res)
+    stats:SetText(T.Hex("text3", "You / target:   " .. GS.StatLine(res)
         .. (#res.unread > 0 and ("   (%d piece(s) not read)"):format(#res.unread) or "")))
     if stats.SetWordWrap then stats:SetWordWrap(false) end
-    return 184
+    local parts = T.Text(card, "meta")
+    parts:SetPoint("TOPLEFT", 12, -208)
+    parts:SetPoint("RIGHT", -12, 0)
+    parts:SetText(T.Hex("text3", "Your points from:   " .. GS.PartsLine(res, 7)))
+    if parts.SetWordWrap then parts:SetWordWrap(false) end
+    card:SetHeight(232)
+    return 232
 end
 
 local function Doll(parent, y, width, list, byKey)
@@ -1076,6 +1088,16 @@ local function OptionRow(card, o, y, w, r)
     if o.id and not o.drop and FG and FG.Value and not worn and not bags then
         local price, _, info = FG.Value(o.id)
         if price then bits[#bits + 1] = T.Hex("gold", "auction " .. FG.Gold(price)) .. ((info and info.gone) and T.Hex("text3", " (last seen)") or "") end
+    end
+    -- the gear score's verdict: the whole change, caps and set bonuses included
+    local GS = ns.GearScore
+    if GS and GS.Swap and o.id and not worn and not wornElsewhere and r.inv then
+        local okSwap, sw = pcall(GS.Swap, r.inv, o.id)
+        if okSwap and sw then
+            local word = sw.points > 0.05 and "upgrade" or (sw.points < -0.05 and "downgrade" or "no change")
+            table.insert(bits, 1, T.Hex(sw.points > 0.05 and "good" or (sw.points < -0.05 and "bad" or "text3"),
+                ("%s %+.1f points"):format(word, sw.points)) .. (sw.note and T.Hex("text2", " (" .. sw.note .. ")") or ""))
+        end
     end
     local GP = ns.GearPresets
     local line = GP and GP.StatLine(o)
@@ -1238,6 +1260,46 @@ local function SetCards(parent, y, width, list)
     return total
 end
 
+-- The target set of the gear score, slot by slot, with what each missing piece would add.
+-- Folded by default; S.showTarget opens it.
+local function TargetCard(parent, y, width)
+    local GS = ns.GearScore
+    if not (GS and GS.Preview) then return 0 end
+    local ok, rows = pcall(GS.Preview)
+    if not ok or type(rows) ~= "table" or #rows == 0 then return 0 end
+    local target, mode = GS.TARGETS[GS.Target()], ns.GearScoreData.modes[GS.Mode()]
+    local worn, gain = 0, 0
+    for _, e in ipairs(rows) do
+        if e.worn then worn = worn + 1 elseif e.swap and e.swap.points > 0 then gain = gain + e.swap.points end
+    end
+    local card = T.Card(parent, "Target set: " .. target.label .. ", " .. mode.label, ("you wear %d of %d"):format(worn, #rows))
+    card:SetPoint("TOPLEFT", 0, y)
+    card:SetWidth(width)
+    local cy = card.top
+    local b = T.Button(card, S.showTarget and "Hide the list" or "Show the list", "secondary", nil, function()
+        S.showTarget = not S.showTarget
+        Rebuild()
+    end, 22)
+    b:SetPoint("TOPLEFT", 12, cy)
+    cy = cy - 28
+    if S.showTarget then
+        for _, e in ipairs(rows) do
+            local t = T.Hex("heading", e.slot .. ": ") .. e.name .. (e.raid and T.Hex("text3", "  (raid)") or "")
+            if e.worn then
+                t = t .. T.Hex("good", "  ·  worn")
+            elseif e.swap then
+                t = t .. T.Hex(e.swap.points >= 0 and "good" or "warn", ("  ·  %+.1f points now"):format(e.swap.points))
+                if e.swap.note then t = t .. T.Hex("text2", "  ·  " .. e.swap.note) end
+            end
+            cy = cy - Line(card, cy, width, t) - 2
+        end
+        cy = cy - Line(card, cy, width, T.Hex("text3", "Points now = what the piece adds to what you wear today, one swap at a time. "
+            .. "A piece can show a minus while it breaks a set bonus or wastes hit you do not have yet; the set only pays off together."), "small")
+    end
+    card:SetHeight(-cy + 6)
+    return card:GetHeight() + GAP
+end
+
 -- The missing enchants, the ones you can make yourself first, then by gain.
 local function EnchantCard(parent, y, width, list)
     local rows = S.Enchants(list)
@@ -1283,6 +1345,7 @@ function S.Page(frame, width)
     local y = 0
     y = y - Header(frame, y, width, list) - GAP
     y = y - Doll(frame, y, width, list, byKey) - GAP
+    y = y - TargetCard(frame, y, width)
     y = y - SetCards(frame, y, width, list)
     y = y - EnchantCard(frame, y, width, list)
     -- the open slot: yours, else a free upgrade from the bags, else the first

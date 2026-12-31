@@ -24,6 +24,33 @@ function GS.SetMode(mode)
     return mode
 end
 
+-- What the score is measured against: "raid" = the best set there is, raid drops included;
+-- "pre" = the best set that needs no raid (dungeons, crafts, quests, reputations, honour).
+function GS.Target()
+    local k = ns.cdb and ns.cdb.scoreTarget
+    return (k == "pre") and "pre" or "raid"
+end
+
+function GS.SetTarget(target)
+    if target ~= "raid" and target ~= "pre" then return GS.Target() end
+    if ns.cdb then ns.cdb.scoreTarget = target end
+    return target
+end
+
+GS.TARGETS = {
+    raid = { label = "Best with raid drops", short = "raid best", why = "The best set that exists today: every drop of Hyjal Summit, Barrow Deeps and Onyxia's Lair, Justice, honour gear and everything before raids." },
+    pre = { label = "Best before raids", short = "pre-raid best", why = "The best set you can build without setting foot in a raid: dungeons, crafts, quests, reputations and honour gear. A score over 100 means raid drops have taken you past it." },
+}
+
+--- The set a mode is measured against: { ceiling =, totals =, set = { item ids } }.
+function GS.Goal(mode, target)
+    local D = ns.GearScoreData
+    local M = D and D.modes[mode]
+    if not M then return nil end
+    if (target or GS.Target()) == "pre" and M.pre then return M.pre end
+    return M
+end
+
 --- What `x` points of a stat are worth: a flat weight, or steps { { up to, per point } }.
 --- Points past the last step are worth nothing.
 local function Tier(x, w)
@@ -113,13 +140,20 @@ function GS.Value(rows, mode)
             end
         end
     end
-    local v = fx
-    for _, k in ipairs(STATS) do v = v + Tier(t[k], M.weights[k]) end
-    if weapon then
-        v = v + weapon.wdps * M.wdps + ((weapon.speed or D.speedRef) - D.speedRef) * M.speed
-        if weapon.s == "MH" then v = v - M.oneHand end
+    -- parts: where the points come from, by stat, plus "weapon" and "effects"
+    local v, parts = fx, { effects = fx }
+    for _, k in ipairs(STATS) do
+        local p = Tier(t[k], M.weights[k])
+        parts[k] = p
+        v = v + p
     end
-    return v, t, count, fx
+    if weapon then
+        local p = weapon.wdps * M.wdps + ((weapon.speed or D.speedRef) - D.speedRef) * M.speed
+        if weapon.s == "MH" then p = p - M.oneHand end
+        parts.weapon = p
+        v = v + p
+    end
+    return v, t, count, parts
 end
 
 --- The rows for a list of item ids (used for the ceiling set and by tests).
@@ -132,9 +166,9 @@ function GS.Rows(ids)
     return rows
 end
 
---- What you wear: rows, and the names of pieces whose stats could not be read.
+--- What you wear: rows, the ids of pieces whose stats could not be read, and the rows by inventory slot.
 function GS.Worn()
-    local D, rows, unread = ns.GearScoreData, {}, {}
+    local D, rows, unread, bySlot = ns.GearScoreData, {}, {}, {}
     for _, slot in ipairs(SLOTS) do
         local id = GetInventoryItemID and GetInventoryItemID("player", slot)
         if id then
@@ -146,10 +180,10 @@ function GS.Worn()
                     if slot == 16 then r.s = (GetInventoryItemID("player", 17) and "MH") or "2H" end
                 end
             end
-            if r then rows[#rows + 1] = r else unread[#unread + 1] = id end
+            if r then rows[#rows + 1] = r bySlot[slot] = r else unread[#unread + 1] = id end
         end
     end
-    return rows, unread
+    return rows, unread, bySlot
 end
 
 --- The score. { mode, score (0 to 100), value, ceiling, noRaid (score of the best set without
@@ -160,15 +194,131 @@ function GS.Compute(mode)
     local M = D and D.modes[mode]
     if not M then return nil end
     local rows, unread = GS.Worn()
-    local v, t = GS.Value(rows, mode)
-    local ceil = M.ceiling
+    local v, t, _, parts = GS.Value(rows, mode)
+    local target = GS.Target()
+    local goal = GS.Goal(mode, target)
+    local ceil = goal.ceiling
+    local otherKey = target == "pre" and "raid" or "pre"
+    local other = GS.Goal(mode, otherKey)
     return {
-        mode = mode, label = M.label, why = M.why,
+        mode = mode, label = M.label, why = M.why, target = target, otherTarget = otherKey,
         value = v, ceiling = ceil,
-        score = ceil > 0 and math.max(0, math.min(100, v / ceil * 100)) or 0,
-        noRaid = ceil > 0 and M.noRaid / ceil * 100 or 0,
-        totals = t, ceilTotals = M.totals, unread = unread,
+        -- against the pre-raid set the score can pass 100
+        score = ceil > 0 and math.max(0, v / ceil * 100) or 0,
+        otherScore = (other and other.ceiling > 0) and math.max(0, v / other.ceiling * 100) or 0,
+        noRaid = M.ceiling > 0 and (M.pre and M.pre.ceiling or M.noRaid) / M.ceiling * 100 or 0,
+        totals = t, ceilTotals = goal.totals, parts = parts, unread = unread,
     }
+end
+
+local PART_LABEL = {
+    sp = "spell power", spHoly = "Holy spell power", hit = "hit", crit = "crit", spellCrit = "spell crit", meleeCrit = "melee crit",
+    int = "Intellect", str = "Strength", agi = "Agility", sta = "Stamina", ap = "attack power", mp5 = "mana per 5", spi = "Spirit",
+    haste = "haste", exp = "expertise", weapon = "weapon damage", effects = "set and trinket effects",
+}
+GS.PART_LABEL = PART_LABEL
+
+--- Where your points come from, biggest first: { { key, label, points }, ... }
+function GS.Parts(res)
+    local out = {}
+    for k, p in pairs(res and res.parts or {}) do
+        if math.abs(p) >= 0.5 then out[#out + 1] = { key = k, label = PART_LABEL[k] or k, points = p } end
+    end
+    table.sort(out, function(a, b) return a.points > b.points end)
+    return out
+end
+
+function GS.PartsLine(res, max)
+    local bits = {}
+    for i, p in ipairs(GS.Parts(res)) do
+        if i > (max or 8) then break end
+        bits[#bits + 1] = ("%s %.0f"):format(p.label, p.points)
+    end
+    return table.concat(bits, "   ")
+end
+
+local function Flat(bySlot, skip)
+    local rows = {}
+    for _, slot in ipairs(SLOTS) do
+        if bySlot[slot] and slot ~= skip then rows[#rows + 1] = bySlot[slot] end
+    end
+    return rows
+end
+
+--- What putting item `id` into inventory slot `inv` would do to the score, everything counted:
+--- caps, the weapon, and set bonuses broken or completed. Returns nil when the item is not in the
+--- data, else { points = change in points, score = change in score, note = what happens to a set }.
+function GS.Swap(inv, id, mode)
+    mode = (mode == "pve" or mode == "pvp") and mode or GS.Mode()
+    local D = ns.GearScoreData
+    local new = D and D.items[id]
+    local goal = GS.Goal(mode)
+    if not (new and goal and inv) then return nil end
+    local _, _, bySlot = GS.Worn()
+    local before, _, countA = GS.Value(Flat(bySlot), mode)
+    local after = {}
+    for k, r in pairs(bySlot) do after[k] = r end
+    after[inv] = new
+    if new.s == "2H" then after[17] = nil end                                   -- a two-hander empties the off hand
+    if new.s == "OH" and after[16] and after[16].s == "2H" then return nil end  -- no off hand beside a two-hander
+    local v, _, countB = GS.Value(Flat(after), mode)
+    local notes = {}
+    for idx, set in ipairs(D.sets) do
+        local a, b = countA[idx] or 0, countB[idx] or 0
+        if a ~= b then
+            for _, bonus in ipairs(set.bonuses) do
+                if a >= bonus.n and b < bonus.n then notes[#notes + 1] = ("breaks the %d-piece %s bonus"):format(bonus.n, set.name)
+                elseif b >= bonus.n and a < bonus.n then notes[#notes + 1] = ("completes the %d-piece %s bonus"):format(bonus.n, set.name) end
+            end
+        end
+    end
+    return { points = v - before, score = goal.ceiling > 0 and (v - before) / goal.ceiling * 100 or 0,
+        note = #notes > 0 and table.concat(notes, ", ") or nil }
+end
+
+local INV_OF = { Head = 1, Neck = 2, Shoulders = 3, Chest = 5, Waist = 6, Legs = 7, Feet = 8, Wrists = 9, Hands = 10, Back = 15, Relic = 18 }
+local SLOT_WORD = { [1] = "Head", [2] = "Neck", [3] = "Shoulders", [15] = "Back", [5] = "Chest", [9] = "Wrists", [10] = "Hands", [6] = "Waist",
+    [7] = "Legs", [8] = "Feet", [11] = "Ring 1", [12] = "Ring 2", [13] = "Trinket 1", [14] = "Trinket 2", [16] = "Main hand", [17] = "Off hand", [18] = "Libram" }
+local ORDER = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18 }
+
+--- The target set, slot by slot: { { inv, slot, id, name, worn, swap = GS.Swap result, raid } }.
+--- A ring or trinket you already wear keeps its slot; the others go to the free slots.
+function GS.Preview(mode)
+    mode = (mode == "pve" or mode == "pvp") and mode or GS.Mode()
+    local D, goal = ns.GearScoreData, GS.Goal(mode)
+    if not goal then return {} end
+    local wornAt = {}
+    for _, slot in ipairs(SLOTS) do
+        local id = GetInventoryItemID and GetInventoryItemID("player", slot)
+        if id then wornAt[id] = slot end
+    end
+    local byInv, pairsLeft = {}, { Rings = {}, Trinkets = {} }
+    for _, id in ipairs(goal.set) do
+        local r = D.items[id]
+        if r then
+            if r.s == "Rings" or r.s == "Trinkets" then
+                if wornAt[id] then byInv[wornAt[id]] = id else table.insert(pairsLeft[r.s], id) end
+            elseif r.s == "2H" or r.s == "MH" then byInv[16] = id
+            elseif r.s == "OH" then byInv[17] = id
+            elseif INV_OF[r.s] then byInv[INV_OF[r.s]] = id end
+        end
+    end
+    for kind, slots in pairs({ Rings = { 11, 12 }, Trinkets = { 13, 14 } }) do
+        for _, inv in ipairs(slots) do
+            if not byInv[inv] and #pairsLeft[kind] > 0 then byInv[inv] = table.remove(pairsLeft[kind], 1) end
+        end
+    end
+    local out = {}
+    for _, inv in ipairs(ORDER) do
+        local id = byInv[inv]
+        if id then
+            local r = D.items[id]
+            local worn = wornAt[id] ~= nil
+            out[#out + 1] = { inv = inv, slot = SLOT_WORD[inv], id = id, name = r.n, worn = worn, raid = r.r == 1,
+                swap = (not worn) and GS.Swap(inv, id, mode) or nil }
+        end
+    end
+    return out
 end
 
 -- the stats worth a bar, in the order shown
@@ -202,15 +352,17 @@ ns:RegisterModule("GearScore", {
     slash = {
         ["score"] = {
             desc = "gear score from 0 to 100, for PvE or PvP",
-            usage = "/sb score [pve | pvp]",
+            usage = "/sb score [pve | pvp] [raid | pre]",
             run = function(args)
                 local a = tostring(args or ""):lower()
                 if a:find("pvp") then GS.SetMode("pvp") elseif a:find("pve") then GS.SetMode("pve") end
+                if a:find("pre") then GS.SetTarget("pre") elseif a:find("raid") then GS.SetTarget("raid") end
                 local res = GS.Compute()
                 if not res then ns:Print("Gear score: no data loaded.") return end
-                ns:Print(("Gear score, %s: %.0f / 100 (%.0f of %.0f points; best set without raid drops = %.0f)."):format(
-                    res.label, res.score, res.value, res.ceiling, res.noRaid))
-                ns:Print(GS.StatLine(res))
+                ns:Print(("Gear score, %s, against the %s: %.0f / 100 (%.0f of %.0f points). Against the %s: %.0f."):format(
+                    res.label, GS.TARGETS[res.target].short, res.score, res.value, res.ceiling, GS.TARGETS[res.otherTarget].short, res.otherScore))
+                ns:Print("You / target:  " .. GS.StatLine(res))
+                ns:Print("Your points come from:  " .. GS.PartsLine(res, 10))
                 if #res.unread > 0 then ns:Print(("%d worn piece(s) could not be read and count as 0."):format(#res.unread)) end
                 if ns.Guide and ns.Guide.IsShown and ns.Guide:IsShown() and ns.Guide.Rebuild then ns.Guide:Rebuild() end
             end,
