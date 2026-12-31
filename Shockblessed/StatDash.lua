@@ -510,8 +510,11 @@ function D.Create(parent)
 
     local pop = T.Button(f, "Pop out", "ghost", 62, function()
         local on = D.Float()
+        -- popped out, the column leaves its room to the page (Guide PlaceDash)
+        if ns.Guide and ns.Guide.Rebuild and ns.Guide:IsShown() then ns.Guide:Rebuild() end
+        D.Sync()
         if ns.Guide and ns.Guide.Status then
-            ns.Guide:Status(on and "Stats popped out: they stay on screen when you close this window."
+            ns.Guide:Status(on and "Stats popped out: they have their own window now, and this one gives the room to the page. The Stats button docks them back."
                 or "Stats docked: they show in this window only.")
         end
     end, 20)

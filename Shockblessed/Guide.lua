@@ -731,7 +731,10 @@ local function Hosted(key)
         host:SetLayout("Fill")
         page:AddChild(host)
         local room = (M.body and M.body.frame:GetWidth() or 820) - 24
-        local width = math.max(PAGE_MIN, math.min(PAGE_MAX, room))
+        -- the gear page puts the open slot's card beside the doll when the stats column
+        -- is away, so it may use that much more of a wide window
+        local cap = PAGE_MAX + ((key == "sheet" and not (M.dash and M.dash:IsShown())) and 280 or 0)
+        local width = math.max(PAGE_MIN, math.min(cap, room))
         local frame = CreateFrame("Frame", nil, host.content)
         frame:SetPoint("TOPLEFT", math.max(0, math.floor((room - width) / 2)), 0)
         frame:SetSize(width, 600)
@@ -1170,13 +1173,22 @@ function M:EnsureFrame()
     self.headerButtons = { help, settings }
     local stats = Theme.Button(header, "Stats", "secondary", nil, function(self)
         if self.dimmed then return end          -- Settings and Help have no stats column
-        UI.Set("dashHidden", not UI.Get("dashHidden") or nil)
+        local float = UI.Get("statFloat")
+        if type(float) == "table" and float.shown and ns.StatDash and ns.StatDash.Float then
+            -- popped out: this button docks it back into the window
+            ns.StatDash.Float(false)
+            UI.Set("dashHidden", nil)
+        else
+            UI.Set("dashHidden", not UI.Get("dashHidden") or nil)
+        end
         M:Rebuild()
+        if ns.StatDash and ns.StatDash.Sync then pcall(ns.StatDash.Sync) end
     end, 28)
     stats:SetIcon("Interface\\Icons\\INV_Misc_Spyglass_03")
     stats:SetPoint("RIGHT", settings, "LEFT", -6, 0)
     Theme.Tip(stats, "Live stats", function()
         if M.tab == "settings" or M.tab == "help" then return "Not shown on Settings and Help." end
+        if type(UI.Get("statFloat")) == "table" and UI.Get("statFloat").shown then return "Popped out into its own window, so the page has the room. Click to dock it back here." end
         if M.dashNarrow then return "Hidden: the window is too narrow. Make the window wider and the column comes back." end
         return "Shows or hides the column of your numbers against the tiers."
     end)
@@ -1311,7 +1323,11 @@ function M:PlaceDash()
     local dash, body, f = self.dash, self.body, self.frame
     if not (dash and body and f) then return end
     local page = self.tab ~= "settings" and self.tab ~= "help"
-    local wanted = page and not UI.Get("dashHidden")
+    -- popped out (StatDash.Float): the stats live in their own window, so the column
+    -- leaves the room to the page
+    local float = UI.Get("statFloat")
+    local popped = type(float) == "table" and float.shown == true
+    local wanted = page and not UI.Get("dashHidden") and not popped
     local need = PAD + RAIL_W + 14 + 8 + (ns.StatDash and ns.StatDash.WIDTH or 236) + PAD + PAGE_MIN + 24
     local roomy = (f:GetWidth() or WIN_W) >= need
     local show = wanted and roomy

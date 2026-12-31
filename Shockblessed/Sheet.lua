@@ -27,6 +27,7 @@ ns.Sheet = S
 local T = ns.Theme
 local C = T.C
 local GAP = 10
+local SIDE_W, SIDE_MIN = 270, 820     -- the open slot's card beside the doll, and the page width it needs
 local ROW_H, ICON = 54, 44
 
 local DOLL = {
@@ -1376,12 +1377,19 @@ function S.Page(frame, width)
     for _, e in ipairs(S.OwnedBetter(list, byKey)) do
         if byKey[e.slotKey] then byKey[e.slotKey].owned = e end
     end
+    -- With the stats column away (hidden, or popped out) and room to spare, the open slot's
+    -- card stands on the right beside the doll, where the stats were, instead of at the
+    -- bottom of a long page.
+    local dash = ns.Guide and ns.Guide.dash
+    local side = width >= SIDE_MIN and not (dash and dash.IsShown and dash:IsShown())
+    local leftW = side and (width - SIDE_W - GAP) or width
     local y = 0
     y = y - Header(frame, y, width, list) - GAP
-    y = y - Doll(frame, y, width, list, byKey) - GAP
-    y = y - TargetCard(frame, y, width)
-    y = y - SetCards(frame, y, width, list)
-    y = y - EnchantCard(frame, y, width, list)
+    local top = y
+    y = y - Doll(frame, y, leftW, list, byKey) - GAP
+    y = y - TargetCard(frame, y, leftW)
+    y = y - SetCards(frame, y, leftW, list)
+    y = y - EnchantCard(frame, y, leftW, list)
     -- the open slot: yours, else a free upgrade from the bags, else the first
     -- one known to want a better piece, else an item the lists cannot rate
     local sel = S.selected and byKey[S.selected]
@@ -1398,10 +1406,21 @@ function S.Page(frame, width)
             end
         end
     end
-    S.detailY = -y
-    y = y - Detail(frame, y, width, sel) - 4
+    S.sideDetail = side or nil
+    if side then
+        local col = CreateFrame("Frame", nil, frame)
+        col:SetPoint("TOPLEFT", leftW + GAP, top)
+        col:SetSize(SIDE_W, 40)
+        local h = Detail(col, 0, SIDE_W, sel)
+        col:SetHeight(math.max(40, h))
+        S.detailY = -top
+        y = math.min(y, top - h - 4)
+    else
+        S.detailY = -y
+        y = y - Detail(frame, y, width, sel) - 4
+    end
     -- item level over time, a small graph kept by PagesHistory.lua (0 when it is not there)
-    if ns.HistoryBits and ns.HistoryBits.GearChart then y = y - ns.HistoryBits.GearChart(frame, width, y - 6, 10) end
+    if ns.HistoryBits and ns.HistoryBits.GearChart then y = y - ns.HistoryBits.GearChart(frame, leftW, y - 6, 10) end
     return -y
 end
 
