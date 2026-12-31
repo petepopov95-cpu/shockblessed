@@ -1281,6 +1281,40 @@ local function TargetCard(parent, y, width)
         Rebuild()
     end, 22)
     b:SetPoint("TOPLEFT", 12, cy)
+    -- the character model wears the target set only on a Shift-click, never by itself
+    local dress = T.Button(card, S.dressedTarget and "Shift-click: your own gear again" or "Shift-click: try the set on", "ghost", nil, function()
+        if not (IsShiftKeyDown and IsShiftKeyDown()) then
+            ns:Print("Hold Shift and click to dress the character model in the target set.")
+            return
+        end
+        local model = S.model
+        if not (model and type(model.TryOn) == "function") then
+            -- this model cannot dress: use the game's own dressing room window
+            local n = 0
+            if type(DressUpItemLink) == "function" then
+                for _, e in ipairs(rows) do
+                    if pcall(DressUpItemLink, "item:" .. e.id) then n = n + 1 end
+                end
+            end
+            ns:Diag("sheet.tryTarget", ("dressing room, %d of %d"):format(n, #rows))
+            if n == 0 then ns:Print("The client gave no way to try the set on.") end
+            return
+        end
+        if S.dressedTarget then
+            pcall(model.SetUnit, model, "player")
+            S.dressedTarget = nil
+        else
+            local n = 0
+            for _, e in ipairs(rows) do
+                if pcall(model.TryOn, model, "item:" .. e.id) then n = n + 1 end
+            end
+            S.dressedTarget = true
+            ns:Diag("sheet.tryTarget", ("tried on %d of %d"):format(n, #rows))
+        end
+        Rebuild()
+    end, 22)
+    dress:SetPoint("LEFT", b, "RIGHT", 8, 0)
+    T.Tip(dress, "Try the target set on", "Hold Shift and click: the model in the middle wears the target set. Shift-click again for your own gear. Nothing is equipped or bought.")
     cy = cy - 28
     if S.showTarget then
         for _, e in ipairs(rows) do
